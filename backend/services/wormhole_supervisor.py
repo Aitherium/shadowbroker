@@ -23,8 +23,11 @@ logger = logging.getLogger(__name__)
 _LOCK = threading.RLock()
 _PROCESS: subprocess.Popen[str] | None = None
 _STATE_CACHE: dict[str, Any] | None = None
+_LAST_KNOWN_STATE: dict[str, Any] | None = None
 _STATE_CACHE_TS = 0.0
-_STATE_CACHE_TTL_S = 2.0
+_STATE_CACHE_TTL_S = 5.0
+_STATE_REFRESH_LOCK = threading.Lock()
+_STATE_REFRESH_IN_PROGRESS = False
 _ARTI_PROOF_CACHE: dict[str, Any] = {"port": 0, "ok": False, "ts": 0.0}
 _ARTI_PROOF_CACHE_TTL_S = 30.0
 _ARTI_STATUS_CACHE: dict[str, Any] = {"port": 0, "ready": False, "ts": 0.0}
@@ -540,20 +543,123 @@ def _invalidate_state_cache() -> None:
 
 
 def _store_state_cache(snapshot: dict[str, Any]) -> dict[str, Any]:
-    global _STATE_CACHE, _STATE_CACHE_TS
-    _STATE_CACHE = dict(snapshot)
+    global _STATE_CACHE, _LAST_KNOWN_STATE, _STATE_CACHE_TS
+    copy_snap = dict(snapshot)
+    _STATE_CACHE = copy_snap
+    _LAST_KNOWN_STATE = copy_snap
     _STATE_CACHE_TS = time.monotonic()
     return snapshot
 
 
+def _is_in_running_event_loop() -> bool:
+    try:
+        import asyncio
+
+        asyncio.get_running_loop()
+        return True
+    except RuntimeError:
+        return False
+
+
+def _default_cold_wormhole_state() -> dict[str, Any]:
+    """Fast local-only fallback snapshot so callers on the asyncio event loop never block."""
+    try:
+        settings = read_wormhole_settings()
+    except Exception:
+        settings = {}
+    try:
+        status = read_wormhole_status()
+    except Exception:
+        status = {}
+    configured = bool(settings.get("enabled"))
+    ready = bool(status.get("ready")) if configured else False
+    running = bool(status.get("running")) if configured else False
+    transport_active = str(status.get("transport_active", "") or "") if ready else ""
+    proxy_active = str(status.get("proxy_active", "") or "") if ready else ""
+    anonymous_mode = bool(settings.get("anonymous_mode"))
+    snap: dict[str, Any] = {
+        "installed": _installed(),
+        "configured": configured,
+        "running": running,
+        "ready": ready,
+        "transport_configured": str(settings.get("transport", "direct") or "direct"),
+        "transport_active": transport_active,
+        "proxy_active": proxy_active,
+        "last_error": str(status.get("last_error", "") or ""),
+        "started_at": int(status.get("started_at", status.get("last_start", 0)) or 0),
+        "pid": int(status.get("pid", 0) or 0) if running else 0,
+        "privacy_level_effective": str(settings.get("privacy_profile", "default") or "default"),
+        "reason": str(status.get("reason", "") or ""),
+        "last_restart": int(status.get("last_restart", 0) or 0),
+        "last_start": int(status.get("last_start", 0) or 0),
+        "transport": str(settings.get("transport", "direct") or "direct"),
+        "proxy": str(settings.get("socks_proxy", "") or ""),
+        "anonymous_mode": anonymous_mode,
+        "anonymous_mode_ready": False,
+        "arti_ready": bool(_ARTI_STATUS_CACHE.get("ready")),
+        "arti_enabled": False,
+        "rns_enabled": False,
+        "rns_ready": False,
+        "rns_configured_peers": 0,
+        "rns_active_peers": 0,
+        "rns_private_dm_direct_ready": False,
+        "recent_private_clearnet_fallback": False,
+        "recent_private_clearnet_fallback_at": 0,
+        "recent_private_clearnet_fallback_reason": "",
+    }
+    snap["transport_tier"] = transport_tier_from_state(snap)
+    return snap
+
+
+def _trigger_async_state_refresh() -> None:
+    global _STATE_REFRESH_IN_PROGRESS
+    with _STATE_REFRESH_LOCK:
+        if _STATE_REFRESH_IN_PROGRESS:
+            return
+        _STATE_REFRESH_IN_PROGRESS = True
+
+    def _worker() -> None:
+        global _STATE_REFRESH_IN_PROGRESS
+        try:
+            with _LOCK:
+                snapshot = _current_runtime_state()
+                _store_state_cache(snapshot)
+        except Exception as exc:
+            logger.debug("Background wormhole state refresh failed: %s", exc)
+        finally:
+            with _STATE_REFRESH_LOCK:
+                _STATE_REFRESH_IN_PROGRESS = False
+
+    threading.Thread(target=_worker, name="wormhole-state-refresh", daemon=True).start()
+
+
 def get_wormhole_state() -> dict[str, Any]:
-    global _STATE_CACHE, _STATE_CACHE_TS
-    with _LOCK:
-        now = time.monotonic()
-        if _STATE_CACHE is not None and (now - _STATE_CACHE_TS) < _STATE_CACHE_TTL_S:
-            return dict(_STATE_CACHE)
+    """Non-blocking stale-while-revalidate wormhole state reader.
+
+    Prevents Arti SOCKS / check.torproject.org probes and _LOCK contention from
+    stalling the uvicorn asyncio event loop (which previously timed out /api/health
+    and /api/live-data/fast for 8-20s).
+    """
+    now = time.monotonic()
+    cached = _STATE_CACHE
+    if cached is not None:
+        if (now - _STATE_CACHE_TS) >= _STATE_CACHE_TTL_S:
+            _trigger_async_state_refresh()
+        return dict(cached)
+
+    if _is_in_running_event_loop() or not _LOCK.acquire(blocking=False):
+        _trigger_async_state_refresh()
+        last = _LAST_KNOWN_STATE
+        return dict(last) if last is not None else _default_cold_wormhole_state()
+
+    try:
+        cached = _STATE_CACHE
+        if cached is not None and (time.monotonic() - _STATE_CACHE_TS) < _STATE_CACHE_TTL_S:
+            return dict(cached)
         snapshot = _current_runtime_state()
         return _store_state_cache(snapshot)
+    finally:
+        _LOCK.release()
 
 
 def connect_wormhole(*, reason: str = "connect") -> dict[str, Any]:

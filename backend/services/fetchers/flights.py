@@ -693,7 +693,8 @@ def _classify_and_publish(all_adsb_flights):
     _merge_ts = time.time()
 
     with _data_lock:
-        existing_tracked = copy.deepcopy(latest_data.get("tracked_flights", []))
+        _existing_tracked_ref = latest_data.get("tracked_flights", [])
+    existing_tracked = [dict(f) if isinstance(f, dict) else f for f in _existing_tracked_ref]
 
     fresh_tracked_map = {}
     for t in tracked:
@@ -780,12 +781,17 @@ def _classify_and_publish(all_adsb_flights):
 
     now_ts = datetime.utcnow().timestamp()
     with _data_lock:
-        commercial_snapshot = copy.deepcopy(latest_data.get("commercial_flights", []))
-        private_jets_snapshot = copy.deepcopy(latest_data.get("private_jets", []))
-        private_ga_snapshot = copy.deepcopy(latest_data.get("private_flights", []))
-        military_snapshot = copy.deepcopy(latest_data.get("military_flights", []))
-        tracked_snapshot = copy.deepcopy(latest_data.get("tracked_flights", []))
+        _commercial_ref = latest_data.get("commercial_flights", [])
+        _private_jets_ref = latest_data.get("private_jets", [])
+        _private_ga_ref = latest_data.get("private_flights", [])
+        _military_ref = latest_data.get("military_flights", [])
+        _tracked_ref = latest_data.get("tracked_flights", [])
         raw_flights_snapshot = list(latest_data.get("flights", []))
+    commercial_snapshot = [dict(f) if isinstance(f, dict) else f for f in _commercial_ref]
+    private_jets_snapshot = [dict(f) if isinstance(f, dict) else f for f in _private_jets_ref]
+    private_ga_snapshot = [dict(f) if isinstance(f, dict) else f for f in _private_ga_ref]
+    military_snapshot = [dict(f) if isinstance(f, dict) else f for f in _military_ref]
+    tracked_snapshot = [dict(f) if isinstance(f, dict) else f for f in _tracked_ref]
 
     # Accumulate trails for every aircraft so selected details can estimate
     # observed fuel/CO2 burn. Known-route flights keep an empty payload trail so

@@ -33,11 +33,29 @@ _HEALTH_DATA_KEYS: tuple[str, ...] = (
 
 
 def _health_data_snapshot() -> dict:
-    from services.fetchers._store import get_latest_data_subset_refs
+    from services.fetchers._store import latest_data, _data_lock
     from services.slo import SLO_REGISTRY
 
     keys = tuple(dict.fromkeys((*_HEALTH_DATA_KEYS, *SLO_REGISTRY.keys())))
-    return get_latest_data_subset_refs(*keys)
+    acquired = _data_lock.acquire(blocking=False)
+    try:
+        return {k: latest_data.get(k) for k in keys}
+    finally:
+        if acquired:
+            _data_lock.release()
+
+
+def _health_timestamps_snapshot() -> dict[str, str]:
+    from services.fetchers._store import source_timestamps, _data_lock
+
+    acquired = _data_lock.acquire(blocking=False)
+    try:
+        return dict(source_timestamps)
+    except RuntimeError:
+        return {}
+    finally:
+        if acquired:
+            _data_lock.release()
 
 
 def _health_row_count(value) -> int:
@@ -78,12 +96,11 @@ def _get_start_time() -> float:
 @router.get("/api/health", response_model=HealthResponse)
 @limiter.limit("30/minute")
 async def health_check(request: Request):
-    from services.fetchers._store import get_source_timestamps_snapshot
     from services.slo import compute_all_statuses, summarise_statuses
 
     d = _health_data_snapshot()
     last = d.get("last_updated")
-    timestamps = get_source_timestamps_snapshot()
+    timestamps = _health_timestamps_snapshot()
     slo_statuses = compute_all_statuses(d, timestamps)
     slo_summary = summarise_statuses(slo_statuses)
     # Top-level status reflects worst SLO result — "degraded" if any
