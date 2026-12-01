@@ -77,6 +77,8 @@ export interface FloatingPanelProps {
   role?: PanelRole;
   /** While docked with no fixed height, take the remaining column height. */
   dockGrow?: boolean;
+  /** Inner panel accordion is collapsed; shrink shell to header height with no empty void. */
+  contentCollapsed?: boolean;
   /** Start closed; the PANELS menu (or a handed-in prompt) opens it. */
   defaultClosed?: boolean;
   /** Never closable or poppable; a remembered close is ignored. */
@@ -152,6 +154,7 @@ export default function FloatingPanel({
   minHeight,
   role,
   dockGrow = false,
+  contentCollapsed = false,
   defaultClosed = false,
   pinned = false,
   children,
@@ -464,7 +467,14 @@ export default function FloatingPanel({
   );
 
   const inlineSlot = hideBody ? null : (
-    <div ref={attachBody} className="flex-1 min-h-0 flex flex-col overflow-auto styled-scrollbar" />
+    <div
+      ref={attachBody}
+      className={
+        contentCollapsed
+          ? 'flex flex-col overflow-hidden'
+          : 'flex-1 min-h-0 flex flex-col overflow-auto styled-scrollbar'
+      }
+    />
   );
 
   // Collapsed: park the body (still mounted) in a hidden slot.
@@ -481,7 +491,7 @@ export default function FloatingPanel({
     const target = ws.floatEl;
     if (target) {
       const r = liveRect ?? floatingRect;
-      const auto = state.autoHeight && !state.maximized && !liveRect;
+      const auto = (state.autoHeight || contentCollapsed) && !state.maximized && !liveRect;
       const capH = Math.min(Math.round(viewport.height * MAX_AUTO_HEIGHT_FRACTION), viewport.height - r.y);
       shell = createPortal(
         <div
@@ -489,6 +499,7 @@ export default function FloatingPanel({
           data-panel-id={id}
           data-panel-mode="floating"
           data-maximized={state.maximized ? 'true' : undefined}
+          data-content-collapsed={contentCollapsed ? 'true' : undefined}
           className="absolute pointer-events-auto flex flex-col overflow-visible bg-[#03080c]/40 shadow-[0_8px_32px_rgba(0,0,0,0.6)] outline outline-1 outline-cyan-900/40"
           style={{
             left: r.x,
@@ -507,7 +518,7 @@ export default function FloatingPanel({
           {inlineSlot}
           {parkedSlot}
           {popout}
-          {!hideBody && (
+          {!hideBody && !contentCollapsed && (
             <>
               {RESIZE_HANDLES.map((h) => (
                 <div
@@ -529,21 +540,23 @@ export default function FloatingPanel({
     const target = ws.dockEls[state.dock];
     if (target) {
       const fixedH = liveDockH ?? state.dockHeight;
-      const grows = dockGrow && fixedH === null && !hideBody;
-      const heightStyle: React.CSSProperties = hideBody
-        ? { flex: '0 0 auto' }
-        : fixedH !== null
-          ? { flex: `0 0 ${fixedH}px`, height: fixedH }
-          : grows
-            ? { flex: '1 1 0px', minHeight: Math.max(def.minHeight, 300) }
-            : // natural height, bounded (overflow hidden + inner scroll) so it can
-              // never spill under the next panel
-              { flex: '0 0 auto', maxHeight: '100%' };
+      const grows = dockGrow && fixedH === null && !hideBody && !contentCollapsed;
+      const heightStyle: React.CSSProperties =
+        hideBody || contentCollapsed
+          ? { flex: '0 0 auto' }
+          : fixedH !== null
+            ? { flex: `0 0 ${fixedH}px`, height: fixedH }
+            : grows
+              ? { flex: '1 1 0px', minHeight: Math.max(def.minHeight, 260) }
+              : // natural height, bounded (overflow hidden + inner scroll) so it can
+                // never spill under the next panel
+                { flex: '0 0 auto', maxHeight: '100%' };
       shell = createPortal(
         <div
           ref={rootRef}
           data-panel-id={id}
           data-panel-mode="docked"
+          data-content-collapsed={contentCollapsed ? 'true' : undefined}
           className="relative pointer-events-auto flex flex-col overflow-hidden"
           style={{ order, direction: 'ltr', ...heightStyle }}
         >
@@ -551,7 +564,7 @@ export default function FloatingPanel({
           {inlineSlot}
           {parkedSlot}
           {popout}
-          {!hideBody && (
+          {!hideBody && !contentCollapsed && (
             <div
               className="shrink-0 flex items-center justify-center cursor-row-resize bg-[#03080c]/90 border border-t-0 border-cyan-900/50 hover:bg-cyan-950/70 group"
               style={{ height: SPLITTER_H, touchAction: 'none' }}

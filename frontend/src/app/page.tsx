@@ -4,7 +4,7 @@ import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { motion } from '@/lib/motion';
 import { ChevronLeft, ChevronRight, ChevronUp, ChevronDown } from 'lucide-react';
-import WorldviewLeftPanel from '@/components/WorldviewLeftPanel';
+import WorldviewLeftPanel, { LeftHudToolbar } from '@/components/WorldviewLeftPanel';
 
 import NewsFeed from '@/components/NewsFeed';
 import MarketsPanel from '@/components/MarketsPanel';
@@ -108,7 +108,7 @@ export default function Dashboard() {
 }
 
 function DashboardInner() {
-  const { layout: panelLayout, update: updatePanelLayout } = usePanelWorkspace();
+  const { layout: panelLayout, update: updatePanelLayout, isMobile } = usePanelWorkspace();
   const dockWidths = panelLayout.docks;
   /** Make sure a workspace panel is visible (un-close + expand) before routing into it. */
   const revealPanel = useCallback(
@@ -666,8 +666,13 @@ function DashboardInner() {
             <PanelsMenu className="hidden md:block absolute top-2 left-1/2 -translate-x-1/2 z-[8600]" />
             <MobilePanelBar />
 
-            {/* LEFT DOCK — scrollbar on LEFT edge */}
-            <PanelDock side="left" open={leftOpen} className="left-6 top-24 bottom-9 z-[201]" />
+            {/* LEFT DOCK — scrollbar on LEFT edge; bounded above the bottom HUD bar */}
+            <PanelDock side="left" open={leftOpen} className="left-6 top-24 bottom-[6.5rem] z-[201]">
+              <LeftHudToolbar
+                onSettingsClick={() => setSettingsOpen(true)}
+                onLegendClick={() => setLegendOpen(true)}
+              />
+            </PanelDock>
 
             {/* 1. DATA LAYERS (Top) */}
             <FloatingPanel
@@ -678,6 +683,7 @@ function DashboardInner() {
               pinned
               role="primary"
               dockGrow
+              contentCollapsed={leftDataMinimized || !secondaryBootReady}
               minHeight={200}
               defaultRect={(vp) => ({ x: 24, y: 96, w: 360, h: vp.height - 132 })}
             >
@@ -710,6 +716,7 @@ function DashboardInner() {
                       isMinimized={leftDataMinimized}
                       onMinimizedChange={setLeftDataMinimized}
                       viewBoundsRef={viewBoundsRef}
+                      showHeader={isMobile}
                     />
                   </ErrorBoundary>
                 ) : (
@@ -825,8 +832,8 @@ function DashboardInner() {
               </button>
             </motion.div>
 
-            {/* RIGHT DOCK — slides off right edge when hidden; controls pinned on top */}
-            <PanelDock side="right" open={rightOpen} className="right-6 top-24 bottom-9 z-[200]">
+            {/* RIGHT DOCK — slides off right edge when hidden; bounded above the bottom HUD bar */}
+            <PanelDock side="right" open={rightOpen} className="right-6 top-24 bottom-[6.5rem] z-[200]">
               <TopRightControls
                 onTerminalToggle={openInfonet}
                 onInfonetToggle={toggleInfonet}
@@ -910,22 +917,42 @@ function DashboardInner() {
                 transition={{ delay: 1, duration: 1 }}
                 className="absolute bottom-14 md:bottom-9 left-1/2 -translate-x-1/2 z-[200] pointer-events-auto flex flex-col items-center gap-2 hud-zone max-w-[calc(100vw-1rem)]"
               >
-                {/* LOCATE BAR — search by coordinates or place name */}
-                <LocateBar
-                  onLocate={(lat, lng, bounds) => setFlyToLocation({ lat, lng, bounds, ts: Date.now() })}
-                  onOpenChange={setLocateBarOpen}
-                />
+                {/* SCALE BAR + LOCATE BAR — centered above the bottom HUD bar, clear of both side docks */}
+                <div className="flex items-center justify-center gap-3">
+                  {!locateBarOpen && (
+                    <div
+                      className="hidden md:flex items-center bg-[#0a0a0a]/85 border border-cyan-900/40 px-3 py-1.5 backdrop-blur-sm"
+                      data-testid="hud-scale-bar"
+                    >
+                      <ScaleBar
+                        zoom={mapView.zoom}
+                        latitude={mapView.latitude}
+                        measureMode={measureMode}
+                        measurePoints={measurePoints}
+                        onToggleMeasure={() => {
+                          setMeasureMode((m) => !m);
+                          if (measureMode) setMeasurePoints([]);
+                        }}
+                        onClearMeasure={() => setMeasurePoints([])}
+                      />
+                    </div>
+                  )}
+                  <LocateBar
+                    onLocate={(lat, lng, bounds) => setFlyToLocation({ lat, lng, bounds, ts: Date.now() })}
+                    onOpenChange={setLocateBarOpen}
+                  />
+                </div>
 
                 <div
-                  className="bg-[#0a0a0a]/90 border border-cyan-900/40 px-6 py-2 flex items-center gap-6 border-b-2 border-b-cyan-800 cursor-pointer backdrop-blur-sm"
+                  className="bg-[#0a0a0a]/90 border border-cyan-900/40 px-3 xl:px-6 py-2 flex items-center gap-3 xl:gap-6 border-b-2 border-b-cyan-800 cursor-pointer backdrop-blur-sm"
                   onClick={cycleStyle}
                 >
                   {/* Coordinates */}
-                  <div className="flex flex-col items-center min-w-[140px]">
+                  <div className="flex flex-col items-center min-w-[120px] xl:min-w-[140px]">
                     <div className="text-[10px] text-[var(--text-muted)] font-mono tracking-[0.2em]">
                       {t('controls.coordinates')}
                     </div>
-                    <div className="text-[14px] text-cyan-400 font-mono font-bold tracking-wide">
+                    <div className="text-[13px] xl:text-[14px] text-cyan-400 font-mono font-bold tracking-wide whitespace-nowrap">
                       {mouseCoords
                         ? `${mouseCoords.lat.toFixed(4)}, ${mouseCoords.lng.toFixed(4)}`
                         : '0.0000, 0.0000'}
@@ -936,11 +963,11 @@ function DashboardInner() {
                   <div className="w-px h-6 bg-[var(--border-primary)]" />
 
                   {/* Location name */}
-                  <div className="flex flex-col items-center min-w-[180px] max-w-[320px]">
+                  <div className="flex flex-col items-center min-w-[140px] xl:min-w-[180px] max-w-[260px] xl:max-w-[320px]">
                     <div className="text-[10px] text-[var(--text-muted)] font-mono tracking-[0.2em]">
                       {t('controls.location')}
                     </div>
-                    <div className="text-[13px] text-[var(--text-secondary)] font-mono truncate max-w-[320px]">
+                    <div className="text-[12px] xl:text-[13px] text-[var(--text-secondary)] font-mono truncate max-w-[260px] xl:max-w-[320px]">
                       {locationLabel || t('controls.hoverMap')}
                     </div>
                   </div>
@@ -953,7 +980,7 @@ function DashboardInner() {
                     <div className="text-[10px] text-[var(--text-muted)] font-mono tracking-[0.2em]">
                       {t('controls.style')}
                     </div>
-                    <div className="text-[14px] text-cyan-400 font-mono font-bold">
+                    <div className="text-[13px] xl:text-[14px] text-cyan-400 font-mono font-bold whitespace-nowrap">
                       {activeStyle}
                     </div>
                   </div>
@@ -973,7 +1000,7 @@ function DashboardInner() {
                           {t('controls.solar')}
                         </div>
                         <div
-                          className={`text-[14px] font-mono font-bold ${
+                          className={`text-[13px] xl:text-[14px] font-mono font-bold whitespace-nowrap ${
                             (sw?.kp_index ?? 0) >= 5
                               ? 'text-red-400'
                               : (sw?.kp_index ?? 0) >= 4
@@ -991,9 +1018,9 @@ function DashboardInner() {
                   <div className="w-px h-6 bg-[var(--border-primary)]" />
 
                   {/* Feed Health */}
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2.5 xl:gap-3">
                     {feedHealth.map((f) => (
-                      <div key={f.label} className="flex items-center gap-1 text-[10px] font-mono tracking-wider">
+                      <div key={f.label} className="flex items-center gap-1 text-[10px] font-mono tracking-wider whitespace-nowrap">
                         <span className={`feed-dot feed-dot-${f.status}`} />
                         <span className="text-[var(--text-muted)]">{f.label}</span>
                         <span className="text-cyan-400 font-bold">{f.count}</span>
@@ -1016,21 +1043,21 @@ function DashboardInner() {
           </button>
         )}
 
-        {/* DYNAMIC SCALE BAR — hidden when fullscreen overlays or locate bar are open */}
-        {!(selectedEntity?.type === 'region_dossier' && regionDossier?.sentinel2) && selectedEntity?.type !== 'cctv' && selectedEntity?.type !== 'news' && !locateBarOpen && (
-        <div className="hidden md:block absolute bottom-[7rem] left-[23rem] z-[201] pointer-events-auto">
-          <ScaleBar
-            zoom={mapView.zoom}
-            latitude={mapView.latitude}
-            measureMode={measureMode}
-            measurePoints={measurePoints}
-            onToggleMeasure={() => {
-              setMeasureMode((m) => !m);
-              if (measureMode) setMeasurePoints([]);
-            }}
-            onClearMeasure={() => setMeasurePoints([])}
-          />
-        </div>
+        {/* DYNAMIC SCALE BAR fallback when HUD UI is hidden */}
+        {!uiVisible && !(selectedEntity?.type === 'region_dossier' && regionDossier?.sentinel2) && selectedEntity?.type !== 'cctv' && selectedEntity?.type !== 'news' && (
+          <div className="hidden md:block absolute bottom-9 left-6 z-[201] pointer-events-auto">
+            <ScaleBar
+              zoom={mapView.zoom}
+              latitude={mapView.latitude}
+              measureMode={measureMode}
+              measurePoints={measurePoints}
+              onToggleMeasure={() => {
+                setMeasureMode((m) => !m);
+                if (measureMode) setMeasurePoints([]);
+              }}
+              onClearMeasure={() => setMeasurePoints([])}
+            />
+          </div>
         )}
 
         {/* STATIC CRT VIGNETTE */}

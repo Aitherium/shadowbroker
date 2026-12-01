@@ -751,6 +751,7 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
   onMinimizedChange,
   onOpenSarAoiEditor,
   viewBoundsRef,
+  showHeader = true,
 }: {
   activeLayers: ActiveLayers;
   setActiveLayers: React.Dispatch<React.SetStateAction<ActiveLayers>>;
@@ -778,6 +779,8 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
   onMinimizedChange?: (minimized: boolean) => void;
   onOpenSarAoiEditor?: () => void;
   viewBoundsRef?: React.RefObject<{ south: number; west: number; north: number; east: number } | null>;
+  /** Render the TOP SECRET / FLIR toolbar above Data Layers (false when hosted in PanelDock header). */
+  showHeader?: boolean;
 }) {
   const data = useDataKeys(WORLDVIEW_PANEL_DATA_KEYS) as DashboardData;
   const { t } = useTranslation();
@@ -788,7 +791,6 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
     setInternalMinimized(newVal);
     onMinimizedChange?.(newVal);
   };
-  const { theme, toggleTheme, hudColor, cycleHudColor } = useTheme();
   const [gibsPlaying, setGibsPlaying] = useState(false);
   const [potusEnabled, setPotusEnabled] = useState(true);
   const [meshtasticScanning, setMeshtasticScanning] = useState(false);
@@ -1713,64 +1715,20 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
       initial={{ opacity: 0, x: -50 }}
       animate={{ opacity: 1, x: 0 }}
       transition={{ duration: 1 }}
-      className={`w-full flex flex-col pointer-events-none ${isMinimized ? 'flex-shrink-0' : 'flex-1 min-h-[300px]'}`}
+      className={`w-full flex flex-col pointer-events-none ${isMinimized ? 'flex-shrink-0' : 'flex-1 min-h-0'}`}
     >
-      {/* Header */}
-      <div className="mb-4 pointer-events-auto">
-        <div className="text-[9px] text-[var(--text-muted)] font-mono tracking-[0.3em] mb-3 opacity-50">
-          TOP SECRET // SI-TK // NOFORN · KH11-4094 OPS-4168
+      {/* Header — only rendered inline when not hoisted into the left PanelDock header */}
+      {showHeader && (
+        <div className="mb-3 pointer-events-auto">
+          <LeftHudToolbar onSettingsClick={onSettingsClick} onLegendClick={onLegendClick} />
         </div>
-        <div className="flex items-center gap-1.5">
-          <h1 className="text-xl font-bold tracking-[0.25em] text-[var(--text-heading)] mr-1">FLIR</h1>
-          <button
-            onClick={toggleTheme}
-            className="w-8 h-8 border border-cyan-900/40 hover:border-cyan-500/50 flex items-center justify-center text-cyan-400/70 hover:text-cyan-300 transition-all hover:bg-cyan-950/30"
-            title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-          >
-            {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
-          </button>
-          <button
-            onClick={cycleHudColor}
-            className="w-8 h-8 border border-cyan-900/40 hover:border-cyan-500/50 flex items-center justify-center text-cyan-400/70 hover:text-cyan-300 transition-all hover:bg-cyan-950/30"
-            title={hudColor === 'cyan' ? 'Switch to Matrix HUD' : 'Switch to Cyan HUD'}
-          >
-            <Palette size={14} />
-          </button>
-          {onSettingsClick && (
-            <button
-              onClick={onSettingsClick}
-              className="w-8 h-8 border border-cyan-900/40 hover:border-cyan-500/50 flex items-center justify-center text-cyan-400/70 hover:text-cyan-300 transition-all hover:bg-cyan-950/30 group"
-              title="System Settings"
-            >
-              <Settings
-                size={14}
-                className="group-hover:rotate-90 transition-transform duration-300"
-              />
-            </button>
-          )}
-          {onLegendClick && (
-            <button
-              onClick={onLegendClick}
-              className="h-8 px-2.5 border border-cyan-900/40 hover:border-cyan-500/50 flex items-center justify-center gap-1.5 text-cyan-400/70 hover:text-cyan-300 transition-all hover:bg-cyan-950/30"
-              title="Map Legend / Icon Key"
-            >
-              <BookOpen size={12} />
-              <span className="text-[10px] font-mono tracking-widest font-bold">KEY</span>
-            </button>
-          )}
-          <span
-            className="h-8 px-2.5 border border-cyan-900/40 flex items-center justify-center text-[10px] text-cyan-400/60 font-mono tracking-widest select-none"
-          >
-            v{packageJson.version}
-          </span>
-        </div>
-      </div>
+      )}
 
       {/* Data Layers Box */}
       <div className={`bg-[#0a0a0a]/90 backdrop-blur-sm border border-cyan-900/40 pointer-events-auto flex flex-col relative overflow-hidden max-h-full ${isMinimized ? 'flex-shrink-0' : 'flex-1 min-h-0'}`}>
         {/* Header / Toggle */}
         <div 
-          className="flex items-center justify-between px-3 py-2.5 cursor-pointer hover:bg-cyan-950/30 transition-colors border-b border-cyan-900/40"
+          className={`flex items-center justify-between px-3 py-2.5 cursor-pointer hover:bg-cyan-950/30 transition-colors ${!isMinimized ? 'border-b border-cyan-900/40' : ''}`}
           onClick={() => setIsMinimized(!isMinimized)}
         >
           <div className="flex items-center gap-2">
@@ -1867,7 +1825,7 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: 'auto', opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
-              className="overflow-y-auto styled-scrollbar"
+              className="flex-1 min-h-0 overflow-y-auto styled-scrollbar"
             >
               <div className="flex flex-col gap-6 p-4 pt-2 pb-6">
                 {/* SDR TRACKER — pinned to TOP when active, with embedded receiver */}
@@ -2492,5 +2450,71 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
     </>
   );
 });
+
+export function LeftHudToolbar({
+  onSettingsClick,
+  onLegendClick,
+}: {
+  onSettingsClick?: () => void;
+  onLegendClick?: () => void;
+}) {
+  const { theme, toggleTheme, hudColor, cycleHudColor } = useTheme();
+  return (
+    <div
+      className="bg-[#05090d]/85 backdrop-blur-sm border border-cyan-900/40 px-2.5 py-2 pointer-events-auto"
+      data-testid="left-hud-toolbar"
+    >
+      <div className="text-[9px] text-[var(--text-muted)] font-mono tracking-[0.22em] mb-1.5 opacity-70 truncate">
+        TOP SECRET // SI-TK // NOFORN · KH11-4094 OPS-4168
+      </div>
+      <div className="flex items-center flex-wrap gap-1.5">
+        <h1 className="text-base font-bold tracking-[0.22em] text-[var(--text-heading)] mr-1">FLIR</h1>
+        <button
+          type="button"
+          onClick={toggleTheme}
+          className="w-7 h-7 border border-cyan-900/40 hover:border-cyan-500/50 flex items-center justify-center text-cyan-400/70 hover:text-cyan-300 transition-all hover:bg-cyan-950/30"
+          title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+        >
+          {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
+        </button>
+        <button
+          type="button"
+          onClick={cycleHudColor}
+          className="w-7 h-7 border border-cyan-900/40 hover:border-cyan-500/50 flex items-center justify-center text-cyan-400/70 hover:text-cyan-300 transition-all hover:bg-cyan-950/30"
+          title={hudColor === 'cyan' ? 'Switch to Matrix HUD' : 'Switch to Cyan HUD'}
+        >
+          <Palette size={13} />
+        </button>
+        {onSettingsClick && (
+          <button
+            type="button"
+            onClick={onSettingsClick}
+            className="w-7 h-7 border border-cyan-900/40 hover:border-cyan-500/50 flex items-center justify-center text-cyan-400/70 hover:text-cyan-300 transition-all hover:bg-cyan-950/30 group"
+            title="System Settings"
+          >
+            <Settings
+              size={13}
+              className="group-hover:rotate-90 transition-transform duration-300"
+            />
+          </button>
+        )}
+        {onLegendClick && (
+          <button
+            type="button"
+            onClick={onLegendClick}
+            className="h-7 px-2 border border-cyan-900/40 hover:border-cyan-500/50 flex items-center justify-center gap-1 text-cyan-400/70 hover:text-cyan-300 transition-all hover:bg-cyan-950/30"
+            title="Map Legend / Icon Key"
+          >
+            <BookOpen size={11} />
+            <span className="text-[10px] font-mono tracking-widest font-bold">KEY</span>
+          </button>
+        )}
+        <span className="h-7 px-2 border border-cyan-900/40 flex items-center justify-center text-[10px] text-cyan-400/60 font-mono tracking-widest select-none">
+          v{packageJson.version}
+        </span>
+      </div>
+    </div>
+  );
+}
 
 export default WorldviewLeftPanel;
