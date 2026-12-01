@@ -103,4 +103,81 @@ describe('FloatingPanel workspace', () => {
     expect(slot.style.display).not.toBe('none');
     expect(mounts).toHaveBeenCalledTimes(1);
   });
+
+  it('contentCollapsed shrinks a dockGrow panel to auto height with no empty void or splitter', async () => {
+    function CollapsibleHarness({ collapsed }: { collapsed: boolean }) {
+      return (
+        <PanelWorkspaceProvider>
+          <PanelFloatLayer />
+          <PanelDock side="left" open>
+            <div data-testid="dock-header">FLIR</div>
+          </PanelDock>
+          <FloatingPanel
+            id="data-layers"
+            title="DATA LAYERS"
+            defaultDock="left"
+            order={0}
+            dockGrow
+            contentCollapsed={collapsed}
+            minHeight={200}
+          >
+            <Probe />
+          </FloatingPanel>
+        </PanelWorkspaceProvider>
+      );
+    }
+
+    const { rerender } = render(<CollapsibleHarness collapsed={false} />);
+    await screen.findByTestId('probe');
+    const shell = document.querySelector('[data-panel-id="data-layers"]') as HTMLElement;
+    expect(shell).not.toBeNull();
+    expect(shell.style.minHeight).toBe('260px');
+    expect(shell.querySelector('[data-resize="dock-s"]')).not.toBeNull();
+    // Pinned dock header sits before docked panels inside the left dock.
+    const dockHeader = screen.getByTestId('dock-header');
+    expect(dockHeader.closest('[data-panel-dock="left"]')).not.toBeNull();
+    expect(dockHeader.parentElement?.style.order).toBe('-1000');
+
+    rerender(<CollapsibleHarness collapsed />);
+    const collapsedShell = document.querySelector('[data-panel-id="data-layers"]') as HTMLElement;
+    expect(collapsedShell.dataset.contentCollapsed).toBe('true');
+    expect(collapsedShell.style.flex).toBe('0 0 auto');
+    expect(collapsedShell.style.minHeight).toBe('');
+    expect(collapsedShell.style.height).toBe('');
+    expect(collapsedShell.querySelector('[data-resize="dock-s"]')).toBeNull();
+
+    // Expanding again restores dockGrow and the splitter cleanly.
+    rerender(<CollapsibleHarness collapsed={false} />);
+    const expandedShell = document.querySelector('[data-panel-id="data-layers"]') as HTMLElement;
+    expect(expandedShell.dataset.contentCollapsed).toBeUndefined();
+    expect(expandedShell.style.minHeight).toBe('260px');
+    expect(expandedShell.querySelector('[data-resize="dock-s"]')).not.toBeNull();
+  });
+
+  it('contentCollapsed omits fixed height and resize handles when floating', async () => {
+    function FloatCollapsible({ collapsed }: { collapsed: boolean }) {
+      return (
+        <PanelWorkspaceProvider>
+          <PanelFloatLayer />
+          <FloatingPanel
+            id="float-layers"
+            title="DATA LAYERS"
+            defaultDock={null}
+            defaultRect={() => ({ x: 40, y: 100, w: 360, h: 600 })}
+            dockGrow
+            contentCollapsed={collapsed}
+          >
+            <Probe />
+          </FloatingPanel>
+        </PanelWorkspaceProvider>
+      );
+    }
+
+    render(<FloatCollapsible collapsed />);
+    await screen.findByTestId('probe');
+    const shell = document.querySelector('[data-panel-id="float-layers"]') as HTMLElement;
+    expect(shell.dataset.panelMode).toBe('floating');
+    expect(shell.style.height).toBe('');
+    expect(shell.querySelector('[data-resize="se"]')).toBeNull();
+  });
 });

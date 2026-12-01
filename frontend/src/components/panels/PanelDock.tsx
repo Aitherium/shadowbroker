@@ -74,7 +74,7 @@ export function PanelDock({ side, open, className = '', children }: PanelDockPro
   // Phone width: no columns. Panels live in the mobile sheet; the right
   // dock's pinned controls (search, settings) become a full-width top strip.
   if (isMobile) {
-    if (!children) return null;
+    if (!children || side === 'left') return null;
     return (
       <div className="absolute left-2 right-2 top-14 z-[210] pointer-events-auto hud-zone flex flex-col gap-2" data-panel-dock={side}>
         {children}
