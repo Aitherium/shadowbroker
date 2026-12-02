@@ -1,17 +1,21 @@
-"""Source bias, factuality, geopolitical alignment, and Blindspot engine.
+"""Source bias, factuality, geopolitical alignment, ownership, and Blindspot engine.
 
 Provides Ground-News-style multi-perspective coverage analysis natively inside
 ShadowBroker without relying on external scraping or proprietary APIs:
 
-- Maps each news outlet (by feed name or article URL domain) to its political
-  bias bucket (left / center / right), factuality tier, ownership label, and
-  OSINT geopolitical alignment (western, state_ru, state_prc, mena,
-  indo_pacific, defense_osint, etc.).
-- Computes per-story coverage splits deduplicated by outlet.
+- Maps each news outlet (by feed name or article URL domain) to its 5-point
+  political bias rating, 3-bucket partisan lens (left / center / right),
+  factuality tier, ownership category (public / corporate / nonprofit /
+  independent / state), and OSINT geopolitical alignment.
+- Separates state-controlled media (``state_ru``, ``state_prc``, ``state_ir``)
+  into a dedicated State-Aligned track so adversarial state wires never distort
+  the independent Left / Center / Right partisan percentage bar.
 - Flags coverage blindspots:
-    * ``right`` — Left-dominated story (≥67% Left, 0% Right, ≥2 rated sources)
-    * ``left`` — Right-dominated story (≥67% Right, 0% Left, ≥2 rated sources)
     * ``state_only`` — Carried exclusively by state-controlled media outlets
+    * ``right`` — Left-dominated independent story (>=67% Left, 0% Right, >=2 rated)
+    * ``left`` — Right-dominated independent story (>=67% Right, 0% Left, >=2 rated)
+- Computes a deterministic cross-spectrum ``framing_diff`` (sentiment gap +
+  distinct framing terms) when a cluster spans multiple lenses.
 - Emits a one-click Ground News search URL for deeper cross-reference.
 """
 
@@ -19,6 +23,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -44,6 +49,14 @@ _FACTUALITY_RANK = {
     "low": 1,
 }
 
+_FACTUALITY_TIER = {
+    "very_high": "high",
+    "high": "high",
+    "mostly_factual": "high",
+    "mixed": "mixed",
+    "low": "low",
+}
+
 _STATE_ALIGNMENTS = frozenset({"state_ru", "state_prc", "state_ir"})
 
 _ALIGNMENT_LABELS = {
@@ -52,6 +65,7 @@ _ALIGNMENT_LABELS = {
     "mena": "MENA",
     "south_asia": "SOUTH ASIA",
     "latam": "LATAM",
+    "africa": "AFRICA",
     "defense_osint": "DEFENSE/OSINT",
     "state_ru": "STATE-RU",
     "state_prc": "STATE-PRC",
@@ -59,6 +73,16 @@ _ALIGNMENT_LABELS = {
     "hazard_official": "OFFICIAL",
     "independent": "INDEPENDENT",
 }
+
+_FRAMING_STOP_WORDS = frozenset({
+    "a", "an", "the", "and", "or", "but", "in", "on", "at", "to", "for",
+    "of", "with", "by", "from", "is", "are", "was", "were", "be", "been",
+    "have", "has", "had", "will", "would", "could", "should", "may", "can",
+    "this", "that", "these", "those", "it", "its", "not", "no", "as", "up",
+    "out", "about", "into", "over", "after", "before", "between", "under",
+    "more", "most", "new", "says", "said", "report", "reports", "amid",
+    "near", "during", "while", "against", "their", "they", "his", "her",
+})
 
 
 def _extract_host(url: str) -> str:
@@ -87,21 +111,23 @@ def _load_registry() -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any
             if not isinstance(meta, dict):
                 continue
             bias = str(meta.get("bias", "unrated")).lower()
+            alignment = str(meta.get("alignment", "independent")).lower()
+            is_state = alignment in _STATE_ALIGNMENTS
+            ownership_cat = str(
+                meta.get("ownership_category", "state" if is_state else "independent")
+            ).lower()
             entry = {
                 "canonical_name": name,
                 "bias": bias,
-                "bias_bucket": _BIAS_TO_BUCKET.get(bias, "unrated"),
+                "bias_bucket": "state" if is_state else _BIAS_TO_BUCKET.get(bias, "unrated"),
                 "factuality": str(meta.get("factuality", "unrated")).lower(),
-                "alignment": str(meta.get("alignment", "independent")).lower(),
-                "alignment_label": _ALIGNMENT_LABELS.get(
-                    str(meta.get("alignment", "independent")).lower(),
-                    "INDEPENDENT",
-                ),
+                "alignment": alignment,
+                "alignment_label": _ALIGNMENT_LABELS.get(alignment, "INDEPENDENT"),
                 "ownership": str(meta.get("ownership", "")),
-                "is_state_media": str(meta.get("alignment", "")).lower() in _STATE_ALIGNMENTS,
+                "ownership_category": ownership_cat,
+                "is_state_media": is_state,
             }
             by_name[name.lower().strip()] = entry
-            # Also allow compact alphanumeric key (e.g. "al jazeera" -> "aljazeera")
             compact = "".join(ch for ch in name.lower() if ch.isalnum())
             if compact:
                 by_name.setdefault(compact, entry)
@@ -133,7 +159,6 @@ def lookup_source_profile(source_name: str, link: str = "") -> dict[str, Any]:
     if host:
         if host in by_domain:
             return dict(by_domain[host])
-        # Subdomain match (e.g. "edition.cnn.com" -> "cnn.com")
         parts = host.split(".")
         for i in range(1, len(parts) - 1):
             suffix = ".".join(parts[i:])
@@ -148,8 +173,24 @@ def lookup_source_profile(source_name: str, link: str = "") -> dict[str, Any]:
         "alignment": "independent",
         "alignment_label": "INDEPENDENT",
         "ownership": "",
+        "ownership_category": "independent",
         "is_state_media": False,
     }
+
+
+def annotate_feeds(feeds: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return a shallow copy of feed configs enriched with ``source_meta``."""
+    annotated: list[dict[str, Any]] = []
+    for feed in feeds:
+        if not isinstance(feed, dict):
+            continue
+        item = dict(feed)
+        item["source_meta"] = lookup_source_profile(
+            str(feed.get("name", "")),
+            str(feed.get("url", "")),
+        )
+        annotated.append(item)
+    return annotated
 
 
 def build_ground_news_url(headline: str) -> str:
@@ -166,7 +207,6 @@ def _round_percentages(counts: tuple[int, int, int]) -> tuple[int, int, int]:
     raw = [(c * 100.0) / total for c in counts]
     floors = [int(v) for v in raw]
     remainder = 100 - sum(floors)
-    # Largest-remainder allocation so percentages always sum cleanly to 100
     order = sorted(range(3), key=lambda idx: raw[idx] - floors[idx], reverse=True)
     for idx in order[:remainder]:
         floors[idx] += 1
@@ -193,14 +233,109 @@ def _summarize_factuality(profiles: list[dict[str, Any]]) -> str:
     return "LOW"
 
 
+def _headline_keywords(titles: list[str]) -> list[str]:
+    words: list[str] = []
+    seen: set[str] = set()
+    for t in titles:
+        for tok in re.findall(r"[a-z]{4,}", (t or "").lower()):
+            if tok not in _FRAMING_STOP_WORDS and tok not in seen:
+                seen.add(tok)
+                words.append(tok)
+    return words
+
+
+def _compute_framing_diff(articles: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Compare headline framing and sentiment across distinct editorial lenses."""
+    groups: dict[str, list[dict[str, Any]]] = {
+        "left": [],
+        "center": [],
+        "right": [],
+        "state": [],
+    }
+    for art in articles:
+        meta = art.get("source_meta") or {}
+        bucket = meta.get("bias_bucket", "unrated")
+        if bucket in groups:
+            groups[bucket].append(art)
+
+    # Prefer Independent vs. State comparison when state media is mixed with non-state,
+    # otherwise Left vs. Right partisan framing comparison.
+    side_a_label = ""
+    side_b_label = ""
+    side_a_arts: list[dict[str, Any]] = []
+    side_b_arts: list[dict[str, Any]] = []
+
+    indie_arts = groups["left"] + groups["center"] + groups["right"]
+    if groups["state"] and indie_arts:
+        side_a_label = "Independent"
+        side_a_arts = indie_arts
+        state_tags = sorted(
+            {
+                (a.get("source_meta") or {}).get("alignment_label", "STATE")
+                for a in groups["state"]
+            }
+        )
+        side_b_label = "/".join(state_tags)
+        side_b_arts = groups["state"]
+    elif groups["left"] and groups["right"]:
+        side_a_label = "Left"
+        side_a_arts = groups["left"]
+        side_b_label = "Right"
+        side_b_arts = groups["right"]
+    else:
+        return None
+
+    kw_a = _headline_keywords([str(a.get("title", "")) for a in side_a_arts])
+    kw_b = _headline_keywords([str(a.get("title", "")) for a in side_b_arts])
+    set_a, set_b = set(kw_a), set(kw_b)
+    uniq_a = [w for w in kw_a if w not in set_b][:3]
+    uniq_b = [w for w in kw_b if w not in set_a][:3]
+
+    # Sentiment delta if VADER scores were attached or compute lazily
+    try:
+        from services.oracle_service import compute_sentiment
+
+        sent_a = sum(compute_sentiment(str(a.get("title", ""))) for a in side_a_arts) / len(
+            side_a_arts
+        )
+        sent_b = sum(compute_sentiment(str(a.get("title", ""))) for a in side_b_arts) / len(
+            side_b_arts
+        )
+    except Exception:
+        sent_a, sent_b = 0.0, 0.0
+
+    summary_parts: list[str] = []
+    if uniq_a and uniq_b:
+        summary_parts.append(
+            f"{side_a_label} emphasizes {', '.join(uniq_a[:2])}; "
+            f"{side_b_label} emphasizes {', '.join(uniq_b[:2])}"
+        )
+    delta = round(sent_a - sent_b, 2)
+    if abs(delta) >= 0.15:
+        summary_parts.append(
+            f"tone gap {side_a_label} ({sent_a:+.2f}) vs {side_b_label} ({sent_b:+.2f})"
+        )
+
+    if not summary_parts:
+        return None
+
+    return {
+        "side_a": side_a_label,
+        "side_b": side_b_label,
+        "side_a_terms": uniq_a,
+        "side_b_terms": uniq_b,
+        "side_a_sentiment": round(sent_a, 2),
+        "side_b_sentiment": round(sent_b, 2),
+        "summary": " · ".join(summary_parts),
+    }
+
+
 def compute_coverage_profile(
     articles: list[dict[str, Any]],
     headline: str = "",
     risk_score: int = 1,
 ) -> dict[str, Any]:
-    """Compute Ground-News-style coverage spectrum and Blindspot flags for a cluster."""
-    # Deduplicate by canonical outlet name so one outlet publishing 2 updates
-    # doesn't inflate its weight in the spectrum bar.
+    """Compute Ground-News-style coverage spectrum, ownership, factuality, and Blindspot."""
     unique_profiles: dict[str, dict[str, Any]] = {}
     for art in articles:
         src = str(art.get("source", "")).strip()
@@ -214,31 +349,44 @@ def compute_coverage_profile(
     profiles = list(unique_profiles.values())
     source_count = len(profiles)
 
-    left_count = sum(1 for p in profiles if p["bias_bucket"] == "left")
-    center_count = sum(1 for p in profiles if p["bias_bucket"] == "center")
-    right_count = sum(1 for p in profiles if p["bias_bucket"] == "right")
+    # Separate state-controlled media from independent L/C/R partisan percentages
+    independent_profiles = [p for p in profiles if not p.get("is_state_media")]
+    left_count = sum(1 for p in independent_profiles if p["bias_bucket"] == "left")
+    center_count = sum(1 for p in independent_profiles if p["bias_bucket"] == "center")
+    right_count = sum(1 for p in independent_profiles if p["bias_bucket"] == "right")
     rated_count = left_count + center_count + right_count
     left_pct, center_pct, right_pct = _round_percentages(
         (left_count, center_count, right_count)
     )
 
+    bias_detail = {
+        "left": sum(1 for p in independent_profiles if p.get("bias") == "left"),
+        "lean_left": sum(1 for p in independent_profiles if p.get("bias") == "lean_left"),
+        "center": sum(1 for p in independent_profiles if p.get("bias") == "center"),
+        "lean_right": sum(1 for p in independent_profiles if p.get("bias") == "lean_right"),
+        "right": sum(1 for p in independent_profiles if p.get("bias") == "right"),
+    }
+
     alignment_counts: dict[str, int] = {}
+    ownership_counts: dict[str, int] = {}
+    factuality_counts: dict[str, int] = {"high": 0, "mixed": 0, "low": 0}
     for p in profiles:
         al = p.get("alignment", "independent")
         alignment_counts[al] = alignment_counts.get(al, 0) + 1
+        oc = p.get("ownership_category", "independent")
+        ownership_counts[oc] = ownership_counts.get(oc, 0) + 1
+        ft = _FACTUALITY_TIER.get(p.get("factuality", ""))
+        if ft:
+            factuality_counts[ft] += 1
 
     state_media_count = sum(1 for p in profiles if p.get("is_state_media"))
     state_media_pct = round((state_media_count * 100) / source_count) if source_count else 0
 
-    # Blindspot detection (ordered by OSINT salience)
+    # Blindspot detection (state media never inflates L/R partisan blindspots)
     blindspot: dict[str, str] | None = None
     if source_count > 0 and state_media_count == source_count:
         state_tags = sorted(
-            {
-                p["alignment_label"]
-                for p in profiles
-                if p.get("is_state_media")
-            }
+            {p["alignment_label"] for p in profiles if p.get("is_state_media")}
         )
         blindspot = {
             "type": "state_only",
@@ -254,7 +402,7 @@ def compute_coverage_profile(
             "label": "BLINDSPOT: RIGHT",
             "reason": (
                 f"Disproportionately covered by Left-leaning outlets ({left_pct}% Left, "
-                f"0% Right across {rated_count} rated sources)."
+                f"0% Right across {rated_count} independent rated sources)."
             ),
         }
     elif rated_count >= 2 and right_pct >= 67 and left_count == 0:
@@ -263,9 +411,11 @@ def compute_coverage_profile(
             "label": "BLINDSPOT: LEFT",
             "reason": (
                 f"Disproportionately covered by Right-leaning outlets ({right_pct}% Right, "
-                f"0% Left across {rated_count} rated sources)."
+                f"0% Left across {rated_count} independent rated sources)."
             ),
         }
+
+    framing_diff = _compute_framing_diff(articles)
 
     return {
         "source_count": source_count,
@@ -276,12 +426,16 @@ def compute_coverage_profile(
         "left_pct": left_pct,
         "center_pct": center_pct,
         "right_pct": right_pct,
+        "bias_detail": bias_detail,
         "factuality_summary": _summarize_factuality(profiles),
+        "factuality_counts": factuality_counts,
+        "ownership_counts": ownership_counts,
         "alignment_counts": alignment_counts,
         "state_media_count": state_media_count,
         "state_media_pct": state_media_pct,
         "uncorroborated": source_count == 1 and risk_score >= 7,
         "blindspot": blindspot,
+        "framing_diff": framing_diff,
         "ground_news_url": build_ground_news_url(headline),
     }
 

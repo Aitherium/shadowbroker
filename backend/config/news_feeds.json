@@ -51,6 +51,11 @@
       "weight": 2
     },
     {
+      "name": "Global Times",
+      "url": "https://www.globaltimes.cn/rss/outbrain.xml",
+      "weight": 2
+    },
+    {
       "name": "CNA",
       "url": "https://www.channelnewsasia.com/api/v1/rss-outbound-feed?_format=xml",
       "weight": 3
@@ -91,9 +96,19 @@
       "weight": 3
     },
     {
-      "name": "CSM",
-      "url": "https://www.csmonitor.com/rss/world",
+      "name": "The Hill",
+      "url": "https://thehill.com/homenews/feed/",
+      "weight": 3
+    },
+    {
+      "name": "Politico Defense",
+      "url": "https://rss.politico.com/defense.xml",
       "weight": 4
+    },
+    {
+      "name": "Kyiv Post",
+      "url": "https://www.kyivpost.com/feed",
+      "weight": 3
     },
     {
       "name": "PBS NewsHour",

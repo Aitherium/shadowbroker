@@ -31,7 +31,9 @@ import { useTheme } from '@/lib/ThemeContext';
 import { PIN_CATEGORY_LABELS, PIN_CATEGORY_COLORS, type PinCategory } from '@/types/aiIntel';
 import { getAllPinIcons } from '@/components/map/pinIcons';
 import { AIIntelPinDetail } from '@/components/map/AIIntelPinDetail';
-import CoverageSpectrumBar, { SourceBiasBadge } from '@/components/CoverageSpectrumBar';
+import CoverageSpectrumBar, {
+  PerspectiveSourceList,
+} from '@/components/CoverageSpectrumBar';
 
 import {
   svgPlaneCyan,
@@ -6723,37 +6725,9 @@ const MaplibreViewer = ({
                   {articles.length > 1 && (
                     <div className="px-5 pb-3">
                       <div className="text-[10px] text-[var(--text-muted)] tracking-[0.2em] font-bold mb-2">
-                        CORROBORATING SOURCES ({articles.length})
+                        COMPARE HEADLINES ({articles.length} SOURCES)
                       </div>
-                      <div className="flex flex-col gap-1.5">
-                        {articles.map((sub: any, si: number) => {
-                          const subRs = sub.risk_score ?? 0;
-                          const subColor = subRs >= 8 ? 'text-red-400' : subRs >= 6 ? 'text-orange-400' : subRs >= 4 ? 'text-yellow-400' : 'text-green-400';
-                          return (
-                            <div
-                              key={si}
-                              role="button"
-                              tabIndex={0}
-                              onClick={() => sub.link && window.open(sub.link, '_blank', 'noopener,noreferrer')}
-                              onKeyDown={(e) => { if (e.key === 'Enter' && sub.link) window.open(sub.link, '_blank', 'noopener,noreferrer'); }}
-                              className="flex items-start gap-3 py-2 px-3 border-l-2 border-cyan-800/40 bg-black/30 rounded-r hover:bg-cyan-950/30 transition-colors group cursor-pointer"
-                            >
-                              <div className="flex-1 min-w-0">
-                                <div className="flex items-center gap-2 text-[10px]">
-                                  <span className="text-white font-bold">{sub.source}</span>
-                                  <SourceBiasBadge meta={sub.source_meta} />
-                                  <span className={`${subColor} font-bold`}>LVL: {subRs}/10</span>
-                                  {sub.published && <span className="text-[var(--text-muted)] text-[9px]">{sub.published}</span>}
-                                </div>
-                                <div className="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5 group-hover:text-cyan-300 transition-colors">
-                                  {sub.title}
-                                </div>
-                              </div>
-                              <span className="text-[11px] text-cyan-500 group-hover:text-cyan-300 shrink-0 mt-1">↗</span>
-                            </div>
-                          );
-                        })}
-                      </div>
+                      <PerspectiveSourceList articles={articles} />
                     </div>
                   )}
 

@@ -139,14 +139,22 @@ def _build_assessment(
     # Coverage spectrum / Blindspot
     if coverage:
         bs = coverage.get("blindspot")
+        state_n = coverage.get("state_media_count") or 0
         if bs and bs.get("label"):
             parts.append(str(bs["label"]))
         elif (coverage.get("rated_count") or 0) >= 2:
-            parts.append(
+            spec = (
                 f"SPECTRUM: {coverage.get('left_pct', 0)}%L "
                 f"{coverage.get('center_pct', 0)}%C "
                 f"{coverage.get('right_pct', 0)}%R "
                 f"[{coverage.get('source_count', 1)} SRC]"
+            )
+            if state_n > 0:
+                spec += f" +{state_n} STATE"
+            parts.append(spec)
+        elif state_n > 0 and (coverage.get("rated_count") or 0) >= 1:
+            parts.append(
+                f"MIXED: {coverage.get('rated_count', 0)} IND + {state_n} STATE"
             )
 
     # Prediction market

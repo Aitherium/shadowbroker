@@ -25,6 +25,7 @@ _DEAD_FEED_URLS = {
     "https://www.stripes.com/feeds/pacific.rss",
     "https://asia.nikkei.com/rss",
     "https://www.taipeitimes.com/xml/pda.rss",
+    "https://www.csmonitor.com/rss/world",
 }
 
 DEFAULT_FEEDS = [
@@ -38,6 +39,7 @@ DEFAULT_FEEDS = [
     {"name": "Guardian", "url": "https://www.theguardian.com/world/rss", "weight": 3},
     {"name": "TASS", "url": "https://tass.com/rss/v2.xml", "weight": 2},
     {"name": "Xinhua", "url": "https://www.news.cn/english/rss/worldrss.xml", "weight": 2},
+    {"name": "Global Times", "url": "https://www.globaltimes.cn/rss/outbrain.xml", "weight": 2},
     {"name": "CNA", "url": "https://www.channelnewsasia.com/api/v1/rss-outbound-feed?_format=xml", "weight": 3},
     {"name": "Mercopress", "url": "https://en.mercopress.com/rss/", "weight": 3},
     {"name": "SCMP", "url": "https://www.scmp.com/rss/91/feed", "weight": 4},
@@ -46,7 +48,9 @@ DEFAULT_FEEDS = [
     {"name": "Asia Times", "url": "https://asiatimes.com/feed/", "weight": 3},
     {"name": "Defense News", "url": "https://www.defensenews.com/arc/outboundfeeds/rss/", "weight": 3},
     {"name": "Japan Times", "url": "https://www.japantimes.co.jp/feed/", "weight": 3},
-    {"name": "CSM", "url": "https://www.csmonitor.com/rss/world", "weight": 4},
+    {"name": "The Hill", "url": "https://thehill.com/homenews/feed/", "weight": 3},
+    {"name": "Politico Defense", "url": "https://rss.politico.com/defense.xml", "weight": 4},
+    {"name": "Kyiv Post", "url": "https://www.kyivpost.com/feed", "weight": 3},
     {"name": "PBS NewsHour", "url": "https://www.pbs.org/newshour/feeds/rss/world", "weight": 4},
     {"name": "France 24", "url": "https://www.france24.com/en/rss", "weight": 4},
     {"name": "DW", "url": "https://rss.dw.com/xml/rss-en-world", "weight": 4},
@@ -105,7 +109,8 @@ def save_feeds(feeds: list[dict]) -> bool:
     feeds = _normalise_feeds(feeds)
     if len(feeds) > MAX_FEEDS:
         return False
-    # Validate each feed entry
+    # Validate and normalise each feed entry (strip read-only annotations like source_meta)
+    clean_feeds: list[dict] = []
     for f in feeds:
         if not isinstance(f, dict):
             return False
@@ -116,14 +121,11 @@ def save_feeds(feeds: list[dict]) -> bool:
             return False
         if not isinstance(weight, (int, float)) or weight < 1 or weight > 5:
             return False
-        # Normalise
-        f["name"] = name
-        f["url"] = url
-        f["weight"] = int(weight)
+        clean_feeds.append({"name": name, "url": url, "weight": int(weight)})
     try:
         CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
         CONFIG_PATH.write_text(
-            json.dumps({"feeds": feeds}, indent=2, ensure_ascii=False),
+            json.dumps({"feeds": clean_feeds}, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
         return True

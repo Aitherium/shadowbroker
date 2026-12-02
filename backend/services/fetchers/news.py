@@ -1,4 +1,6 @@
 """News fetching, geocoding, clustering, and risk assessment."""
+import html as _html
+import math
 import os
 import re
 import time
@@ -199,27 +201,111 @@ _CLUSTER_STOP_WORDS = frozenset({
 })
 
 
-def _story_tokens(title: str) -> set[str]:
-    """Extract meaningful normalized tokens for story-level deduplication."""
-    words = re.findall(r"[a-z0-9]{3,}", (title or "").lower())
-    return {w for w in words if w not in _CLUSTER_STOP_WORDS}
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _clean_summary(raw: str, max_len: int = 260) -> str:
+    """Strip HTML tags/entities and collapse whitespace for clustering and UI preview."""
+    if not raw:
+        return ""
+    text = _HTML_TAG_RE.sub(" ", _html.unescape(raw))
+    text = " ".join(text.split())
+    return text[:max_len]
+
+
+def _stem_token(tok: str) -> str:
+    """Lightweight suffix stemmer so 'strikes'/'strike', 'damaged'/'damage' align."""
+    if len(tok) <= 4:
+        return tok
+    for suffix in ("ings", "ing", "ied", "ies", "ed", "es", "s"):
+        if tok.endswith(suffix) and len(tok) - len(suffix) >= 3:
+            if suffix in ("ied", "ies"):
+                return tok[: -len(suffix)] + "y"
+            return tok[: -len(suffix)]
+    return tok
+
+
+def _story_tokens(text: str) -> set[str]:
+    """Extract normalized stemmed tokens for story-level deduplication."""
+    words = re.findall(r"[a-z0-9]{3,}", (text or "").lower())
+    out: set[str] = set()
+    for w in words:
+        if w in _CLUSTER_STOP_WORDS:
+            continue
+        st = _stem_token(w)
+        if st not in _CLUSTER_STOP_WORDS and len(st) >= 3:
+            out.add(st)
+    return out
+
+
+def _article_term_weights(article: dict) -> dict[str, float]:
+    """Build weighted term-frequency dict (title tokens 2x, summary tokens 1x)."""
+    tf: dict[str, float] = {}
+    for tok in _story_tokens(str(article.get("title", ""))):
+        tf[tok] = tf.get(tok, 0.0) + 2.0
+    for tok in _story_tokens(str(article.get("summary", ""))):
+        tf[tok] = tf.get(tok, 0.0) + 1.0
+    return tf
+
+
+def _cosine_sim(vec_a: dict[str, float], vec_b: dict[str, float]) -> float:
+    if not vec_a or not vec_b:
+        return 0.0
+    if len(vec_a) > len(vec_b):
+        vec_a, vec_b = vec_b, vec_a
+    dot = sum(v * vec_b[k] for k, v in vec_a.items() if k in vec_b)
+    if dot <= 0.0:
+        return 0.0
+    norm_a = math.sqrt(sum(v * v for v in vec_a.values()))
+    norm_b = math.sqrt(sum(v * v for v in vec_b.values()))
+    if norm_a == 0.0 or norm_b == 0.0:
+        return 0.0
+    return dot / (norm_a * norm_b)
 
 
 def cluster_articles(
     raw_articles: list[dict], source_weights: dict[str, float] | None = None
 ) -> list[dict]:
-    """Group raw articles into story clusters using geo proximity + title overlap.
+    """Group raw articles into story clusters using Title+Summary TF-IDF cosine + geo.
+
+    IDF weights are computed over the current fetch batch so rare story-specific
+    terms (specific cities, leaders, weapon systems, incidents) carry far more
+    weight than frequent country names.
 
     Merge criteria:
-    - Geolocated pair within 5.0 deg AND (>=2 shared meaningful tokens OR Jaccard >= 0.18)
-    - Any pair (including cross-capital or ungeolocated) with >=3 shared tokens AND Jaccard >= 0.25
+    - Geolocated pair within 5.0 deg: TF-IDF cosine >= 0.24 OR >=2 shared title stems
+    - Cross-capital / ungeolocated pair: TF-IDF cosine >= 0.34 OR (>=3 shared title stems AND Jaccard >= 0.22)
     """
     weights = source_weights or {}
-    cluster_list: list[dict] = []
+    if not raw_articles:
+        return []
+
+    # 1. Precompute term weights & batch IDF
+    n_docs = len(raw_articles)
+    doc_freq: dict[str, int] = {}
+    art_tfs: list[dict[str, float]] = []
+    art_title_stems: list[set[str]] = []
 
     for article in raw_articles:
-        title = str(article.get("title", ""))
-        tokens = _story_tokens(title)
+        tf = _article_term_weights(article)
+        art_tfs.append(tf)
+        art_title_stems.append(_story_tokens(str(article.get("title", ""))))
+        for tok in tf:
+            doc_freq[tok] = doc_freq.get(tok, 0) + 1
+
+    idf = {
+        tok: math.log((n_docs + 1.0) / (df + 1.0)) + 1.0
+        for tok, df in doc_freq.items()
+    }
+
+    art_vecs: list[dict[str, float]] = [
+        {tok: w * idf[tok] for tok, w in tf.items()} for tf in art_tfs
+    ]
+
+    # 2. Greedy centroid clustering
+    cluster_list: list[dict] = []
+
+    for article, vec, title_stems in zip(raw_articles, art_vecs, art_title_stems):
         coords = article.get("coords")
         lat, lng = (coords[0], coords[1]) if coords and len(coords) >= 2 else (None, None)
 
@@ -227,15 +313,10 @@ def cluster_articles(
         best_score = 0.0
 
         for cluster in cluster_list:
-            ctokens = cluster["tokens"]
-            if not tokens or not ctokens:
-                continue
-            overlap = tokens & ctokens
-            overlap_n = len(overlap)
-            if overlap_n < 2:
-                continue
-            union_n = len(tokens | ctokens)
-            jaccard = overlap_n / union_n if union_n else 0.0
+            cos = _cosine_sim(vec, cluster["vec"])
+            overlap_title = len(title_stems & cluster["title_stems"])
+            union_title = len(title_stems | cluster["title_stems"])
+            title_jacc = overlap_title / union_title if union_title else 0.0
 
             ccoords = cluster["coords"]
             geo_close = False
@@ -243,25 +324,33 @@ def cluster_articles(
                 dist = ((lat - ccoords[0]) ** 2 + (lng - ccoords[1]) ** 2) ** 0.5
                 geo_close = dist < 5.0
 
-            matches = (geo_close and (overlap_n >= 2 or jaccard >= 0.18)) or (
-                overlap_n >= 3 and jaccard >= 0.25
+            matches = (
+                geo_close and (cos >= 0.24 or (overlap_title >= 2 and cos >= 0.14))
+            ) or (
+                cos >= 0.34 or (overlap_title >= 3 and title_jacc >= 0.22)
             )
+
             if matches:
-                score = jaccard + (0.15 if geo_close else 0.0)
+                score = cos + (0.10 if geo_close else 0.0)
                 if score > best_score:
                     best_score = score
                     best_cluster = cluster
 
         if best_cluster is not None:
             best_cluster["articles"].append(article)
-            best_cluster["tokens"] |= tokens
+            best_cluster["title_stems"] |= title_stems
+            # Update cluster TF-IDF centroid (running sum preserves cosine direction)
+            cvec = best_cluster["vec"]
+            for tok, val in vec.items():
+                cvec[tok] = cvec.get(tok, 0.0) + val
             if best_cluster["coords"] is None and coords is not None:
                 best_cluster["coords"] = coords
         else:
             cluster_list.append(
                 {
                     "coords": coords,
-                    "tokens": set(tokens),
+                    "title_stems": set(title_stems),
+                    "vec": dict(vec),
                     "articles": [article],
                 }
             )
@@ -278,6 +367,7 @@ def cluster_articles(
         news_items.append(
             {
                 "title": top_article["title"],
+                "summary": top_article.get("summary", ""),
                 "link": top_article["link"],
                 "published": top_article["published"],
                 "source": top_article["source"],
@@ -328,7 +418,7 @@ def fetch_news():
     for source_name, entries in feed_results:
         if not entries:
             continue
-        for entry in entries[:8]:
+        for entry in entries[:15]:
             # Drop articles older than the max-age threshold so the
             # threat feed doesn't show stale stories across cycles.
             pp = entry.get("published_parsed")
@@ -388,6 +478,7 @@ def fetch_news():
 
             raw_articles.append({
                 "title": title,
+                "summary": _clean_summary(summary),
                 "link": entry.get('link', ''),
                 "published": entry.get('published', ''),
                 "source": source_name,
