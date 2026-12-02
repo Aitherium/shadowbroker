@@ -31,6 +31,7 @@ import { useTheme } from '@/lib/ThemeContext';
 import { PIN_CATEGORY_LABELS, PIN_CATEGORY_COLORS, type PinCategory } from '@/types/aiIntel';
 import { getAllPinIcons } from '@/components/map/pinIcons';
 import { AIIntelPinDetail } from '@/components/map/AIIntelPinDetail';
+import CoverageSpectrumBar, { SourceBiasBadge } from '@/components/CoverageSpectrumBar';
 
 import {
   svgPlaneCyan,
@@ -6704,6 +6705,10 @@ const MaplibreViewer = ({
                   )}
 
                   {/* ── SYS.ANALYSIS ── */}
+                  <div className="px-5 pb-3">
+                    <CoverageSpectrumBar coverage={item.coverage} headline={item.title} />
+                  </div>
+
                   {item.machine_assessment && (
                     <div className="px-5 pb-3">
                       <div className="p-3 bg-black/60 border border-cyan-800/50 rounded text-[11px] text-cyan-400 font-mono leading-relaxed relative overflow-hidden">
@@ -6736,6 +6741,7 @@ const MaplibreViewer = ({
                               <div className="flex-1 min-w-0">
                                 <div className="flex items-center gap-2 text-[10px]">
                                   <span className="text-white font-bold">{sub.source}</span>
+                                  <SourceBiasBadge meta={sub.source_meta} />
                                   <span className={`${subColor} font-bold`}>LVL: {subRs}/10</span>
                                   {sub.published && <span className="text-[var(--text-muted)] text-[9px]">{sub.published}</span>}
                                 </div>

@@ -182,6 +182,117 @@ def _resolve_coords(text: str) -> tuple[float, float] | None:
     return match[0] if match else None
 
 
+_CLUSTER_STOP_WORDS = frozenset({
+    "a", "an", "the", "and", "or", "but", "in", "on", "at", "to", "for",
+    "of", "with", "by", "from", "is", "are", "was", "were", "be", "been",
+    "being", "have", "has", "had", "do", "does", "did", "will", "would",
+    "could", "should", "may", "might", "shall", "can", "this", "that",
+    "these", "those", "it", "its", "if", "not", "no", "so", "as", "up",
+    "out", "about", "into", "over", "after", "before", "between", "under",
+    "than", "then", "more", "most", "other", "some", "such", "only", "own",
+    "same", "also", "just", "how", "what", "which", "who", "whom", "when",
+    "where", "why", "all", "each", "every", "both", "few", "many", "much",
+    "any", "very", "too", "here", "there", "now", "new", "says", "said",
+    "report", "reports", "update", "latest", "live", "news", "world",
+    "officials", "amid", "near", "he", "she", "they", "we", "you", "his",
+    "her", "my", "our", "your", "their", "him", "us", "them", "vs",
+})
+
+
+def _story_tokens(title: str) -> set[str]:
+    """Extract meaningful normalized tokens for story-level deduplication."""
+    words = re.findall(r"[a-z0-9]{3,}", (title or "").lower())
+    return {w for w in words if w not in _CLUSTER_STOP_WORDS}
+
+
+def cluster_articles(
+    raw_articles: list[dict], source_weights: dict[str, float] | None = None
+) -> list[dict]:
+    """Group raw articles into story clusters using geo proximity + title overlap.
+
+    Merge criteria:
+    - Geolocated pair within 5.0 deg AND (>=2 shared meaningful tokens OR Jaccard >= 0.18)
+    - Any pair (including cross-capital or ungeolocated) with >=3 shared tokens AND Jaccard >= 0.25
+    """
+    weights = source_weights or {}
+    cluster_list: list[dict] = []
+
+    for article in raw_articles:
+        title = str(article.get("title", ""))
+        tokens = _story_tokens(title)
+        coords = article.get("coords")
+        lat, lng = (coords[0], coords[1]) if coords and len(coords) >= 2 else (None, None)
+
+        best_cluster = None
+        best_score = 0.0
+
+        for cluster in cluster_list:
+            ctokens = cluster["tokens"]
+            if not tokens or not ctokens:
+                continue
+            overlap = tokens & ctokens
+            overlap_n = len(overlap)
+            if overlap_n < 2:
+                continue
+            union_n = len(tokens | ctokens)
+            jaccard = overlap_n / union_n if union_n else 0.0
+
+            ccoords = cluster["coords"]
+            geo_close = False
+            if lat is not None and ccoords is not None:
+                dist = ((lat - ccoords[0]) ** 2 + (lng - ccoords[1]) ** 2) ** 0.5
+                geo_close = dist < 5.0
+
+            matches = (geo_close and (overlap_n >= 2 or jaccard >= 0.18)) or (
+                overlap_n >= 3 and jaccard >= 0.25
+            )
+            if matches:
+                score = jaccard + (0.15 if geo_close else 0.0)
+                if score > best_score:
+                    best_score = score
+                    best_cluster = cluster
+
+        if best_cluster is not None:
+            best_cluster["articles"].append(article)
+            best_cluster["tokens"] |= tokens
+            if best_cluster["coords"] is None and coords is not None:
+                best_cluster["coords"] = coords
+        else:
+            cluster_list.append(
+                {
+                    "coords": coords,
+                    "tokens": set(tokens),
+                    "articles": [article],
+                }
+            )
+
+    news_items: list[dict] = []
+    for cluster in cluster_list:
+        articles = cluster["articles"]
+        articles.sort(
+            key=lambda x: (x["risk_score"], weights.get(x["source"], 0)),
+            reverse=True,
+        )
+        top_article = articles[0]
+        coords = top_article["coords"] or cluster["coords"]
+        news_items.append(
+            {
+                "title": top_article["title"],
+                "link": top_article["link"],
+                "published": top_article["published"],
+                "source": top_article["source"],
+                "risk_score": top_article["risk_score"],
+                "coords": coords,
+                "cluster_count": len(articles),
+                "articles": articles,
+                "machine_assessment": None,
+            }
+        )
+
+    news_items.sort(key=lambda x: (x["risk_score"], x["cluster_count"]), reverse=True)
+    return news_items
+
+
 @with_retry(max_retries=1, base_delay=2)
 def fetch_news():
     if not news_fetch_enabled():
@@ -195,8 +306,7 @@ def fetch_news():
     feeds = {f["name"]: f["url"] for f in feed_config}
     source_weights = {f["name"]: f["weight"] for f in feed_config}
 
-    clusters = {}
-    _cluster_grid = {}
+    raw_articles: list[dict] = []
 
     def _fetch_feed(item):
         source_name, url = item
@@ -207,7 +317,7 @@ def fetch_news():
             logger.warning(f"Feed {source_name} failed: {e}")
             return source_name, []
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(feeds), 6)) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(feeds), 10)) as pool:
         feed_results = list(pool.map(_fetch_feed, feeds.items()))
 
     for entry in fetch_xquik_entries():
@@ -218,7 +328,7 @@ def fetch_news():
     for source_name, entries in feed_results:
         if not entries:
             continue
-        for entry in entries[:5]:
+        for entry in entries[:8]:
             # Drop articles older than the max-age threshold so the
             # threat feed doesn't show stale stories across cycles.
             pp = entry.get("published_parsed")
@@ -276,31 +386,7 @@ def fetch_news():
                 if result:
                     lat, lng = result
 
-            if lat is not None:
-                key = None
-                cell_x, cell_y = int(lng // 4), int(lat // 4)
-                for dx in range(-1, 2):
-                    for dy in range(-1, 2):
-                        for ckey in _cluster_grid.get((cell_x + dx, cell_y + dy), []):
-                            parts = ckey.split(",")
-                            elat, elng = float(parts[0]), float(parts[1])
-                            if ((lat - elat)**2 + (lng - elng)**2)**0.5 < 4.0:
-                                key = ckey
-                                break
-                        if key:
-                            break
-                    if key:
-                        break
-                if key is None:
-                    key = f"{lat},{lng}"
-                    _cluster_grid.setdefault((cell_x, cell_y), []).append(key)
-            else:
-                key = title
-
-            if key not in clusters:
-                clusters[key] = []
-
-            clusters[key].append({
+            raw_articles.append({
                 "title": title,
                 "link": entry.get('link', ''),
                 "published": entry.get('published', ''),
@@ -309,25 +395,7 @@ def fetch_news():
                 "coords": [lat, lng] if lat is not None else None
             })
 
-    news_items = []
-    for key, articles in clusters.items():
-        articles.sort(key=lambda x: (x['risk_score'], source_weights.get(x["source"], 0)), reverse=True)
-        max_risk = articles[0]['risk_score']
-
-        top_article = articles[0]
-        news_items.append({
-            "title": top_article["title"],
-            "link": top_article["link"],
-            "published": top_article["published"],
-            "source": top_article["source"],
-            "risk_score": max_risk,
-            "coords": top_article["coords"],
-            "cluster_count": len(articles),
-            "articles": articles,
-            "machine_assessment": None
-        })
-
-    news_items.sort(key=lambda x: x['risk_score'], reverse=True)
+    news_items = cluster_articles(raw_articles, source_weights)
 
     # Oracle enrichment: sentiment, oracle scores, prediction market odds
     try:

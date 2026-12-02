@@ -614,6 +614,51 @@ export interface CorrelationAlert {
 
 // ─── NEWS / GLOBAL INCIDENTS ────────────────────────────────────────────────
 
+export interface SourceMeta {
+  canonical_name: string;
+  bias: 'left' | 'lean_left' | 'center' | 'lean_right' | 'right' | 'unrated' | string;
+  bias_bucket: 'left' | 'center' | 'right' | 'unrated' | string;
+  factuality: 'very_high' | 'high' | 'mostly_factual' | 'mixed' | 'low' | 'unrated' | string;
+  alignment: string;
+  alignment_label: string;
+  ownership?: string;
+  is_state_media?: boolean;
+}
+
+export interface BlindspotInfo {
+  type: 'left' | 'right' | 'state_only' | string;
+  label: string;
+  reason: string;
+}
+
+export interface NewsCoverage {
+  source_count: number;
+  rated_count: number;
+  left_count: number;
+  center_count: number;
+  right_count: number;
+  left_pct: number;
+  center_pct: number;
+  right_pct: number;
+  factuality_summary: string;
+  alignment_counts: Record<string, number>;
+  state_media_count: number;
+  state_media_pct: number;
+  uncorroborated?: boolean;
+  blindspot: BlindspotInfo | null;
+  ground_news_url: string;
+}
+
+export interface NewsSubArticle {
+  title: string;
+  link: string;
+  published?: string;
+  source: string;
+  risk_score: number;
+  coords?: [number, number] | null;
+  source_meta?: SourceMeta;
+}
+
 export interface NewsArticle {
   id: number | string;
   title: string;
@@ -621,11 +666,16 @@ export interface NewsArticle {
   source: string;
   link: string;
   pub_date: string;
+  published?: string;
   risk_score: number;
   lat: number;
   lng: number;
   region?: string;
   coords?: [number, number];
+  cluster_count?: number;
+  articles?: NewsSubArticle[];
+  source_meta?: SourceMeta;
+  coverage?: NewsCoverage;
   machine_assessment?: string;
   oracle_score?: number;
   sentiment?: number;

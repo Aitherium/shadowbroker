@@ -109,7 +109,12 @@ def _match_prediction_markets(title: str, markets: list[dict]) -> dict | None:
     }
 
 
-def _build_assessment(oracle_score: float, sentiment: float, prediction: dict | None) -> str:
+def _build_assessment(
+    oracle_score: float,
+    sentiment: float,
+    prediction: dict | None,
+    coverage: dict | None = None,
+) -> str:
     """Build structured machine_assessment string."""
     parts = []
 
@@ -131,7 +136,21 @@ def _build_assessment(oracle_score: float, sentiment: float, prediction: dict | 
         sdir = "NEUTRAL"
     parts.append(f"SENTIMENT: {sentiment:+.2f} [{sdir}]")
 
+    # Coverage spectrum / Blindspot
+    if coverage:
+        bs = coverage.get("blindspot")
+        if bs and bs.get("label"):
+            parts.append(str(bs["label"]))
+        elif (coverage.get("rated_count") or 0) >= 2:
+            parts.append(
+                f"SPECTRUM: {coverage.get('left_pct', 0)}%L "
+                f"{coverage.get('center_pct', 0)}%C "
+                f"{coverage.get('right_pct', 0)}%R "
+                f"[{coverage.get('source_count', 1)} SRC]"
+            )
+
     # Prediction market
+    extra_lines: list[str] = []
     if prediction:
         consensus = prediction.get("consensus_pct")
         if consensus is not None:
@@ -144,15 +163,18 @@ def _build_assessment(oracle_score: float, sentiment: float, prediction: dict | 
             if kalshi is not None:
                 sources.append(f"Kalshi {kalshi}%")
             if sources:
-                parts.append(f"  Sources: {' | '.join(sources)}")
+                extra_lines.append(f"  Sources: {' | '.join(sources)}")
 
-    return " // ".join(parts[:3]) + ("\n" + parts[3] if len(parts) > 3 else "")
+    headline = " // ".join(parts)
+    if extra_lines:
+        return headline + "\n" + "\n".join(extra_lines)
+    return headline
 
 
 def enrich_news_items(
     news_items: list[dict], source_weights: dict[str, float], markets: list[dict] | None = None
 ) -> list[dict]:
-    """Enrich news items with oracle scores, sentiment, and prediction market odds.
+    """Enrich news items with oracle scores, sentiment, coverage spectrum, and prediction odds.
 
     Args:
         news_items: list of news item dicts (modified in-place)
@@ -160,8 +182,11 @@ def enrich_news_items(
         markets: merged prediction market events list (or None)
 
     Returns:
-        The same list, enriched with oracle_score, sentiment, prediction_odds, machine_assessment.
+        The same list, enriched with oracle_score, sentiment, coverage, source_meta,
+        prediction_odds, and machine_assessment.
     """
+    from services.source_bias import enrich_item_coverage
+
     if markets is None:
         markets = []
 
@@ -174,11 +199,15 @@ def enrich_news_items(
         sentiment = compute_sentiment(title)
         oracle_score = compute_oracle_score(risk_score, weight)
         prediction = _match_prediction_markets(title, markets)
+        enrich_item_coverage(item)
+        coverage = item.get("coverage")
 
         item["sentiment"] = sentiment
         item["oracle_score"] = oracle_score
         item["prediction_odds"] = prediction
-        item["machine_assessment"] = _build_assessment(oracle_score, sentiment, prediction)
+        item["machine_assessment"] = _build_assessment(
+            oracle_score, sentiment, prediction, coverage
+        )
 
     return news_items
 

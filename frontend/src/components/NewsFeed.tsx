@@ -13,6 +13,7 @@ import { useDataKeys } from '@/hooks/useDataStore';
 import { API_BASE } from '@/lib/api';
 import { sameEntityId } from '@/components/map/featureIds';
 import DatalinkMessagesBlock from '@/components/DatalinkMessagesBlock';
+import CoverageSpectrumBar, { SourceBiasBadge } from '@/components/CoverageSpectrumBar';
 import { lookupShodanHost } from '@/lib/shodanClient';
 import type { ShodanHost } from '@/types/shodan';
 
@@ -336,6 +337,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
     const [aiSummaryOpen, setAiSummaryOpen] = useState(false);
     const [aiSummary, setAiSummary] = useState<any>(null);
     const [aiSummaryLoading, setAiSummaryLoading] = useState(false);
+    const [coverageFilter, setCoverageFilter] = useState<'all' | 'blindspot' | 'multi' | 'state'>('all');
     const [pmConsentOpen, setPmConsentOpen] = useState(false);
     const { status: pmStatus, setOptIn: setPmOptIn } = usePredictionMarketsOptIn();
     const marketsCorrelationEnabled = pmStatus?.enabled ?? false;
@@ -352,8 +354,35 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
         }
     }
 
-    const news = data?.news || [];
+    const news = useMemo(() => data?.news || [], [data?.news]);
     const fimi: FimiData | undefined = data?.fimi;
+
+    const coverageCounts = useMemo(() => {
+        let blindspot = 0;
+        let multi = 0;
+        let state = 0;
+        for (const item of news) {
+            if (item?.coverage?.blindspot) blindspot += 1;
+            if ((item?.coverage?.source_count ?? item?.cluster_count ?? 1) > 1) multi += 1;
+            if ((item?.coverage?.state_media_count ?? 0) > 0) state += 1;
+        }
+        return { blindspot, multi, state };
+    }, [news]);
+
+    const filteredNewsEntries = useMemo(() => {
+        return news
+            .map((item, origIdx) => ({ item, origIdx }))
+            .filter(({ item }) => {
+                if (coverageFilter === 'blindspot') return Boolean(item?.coverage?.blindspot);
+                if (coverageFilter === 'multi') {
+                    return (item?.coverage?.source_count ?? item?.cluster_count ?? 1) > 1;
+                }
+                if (coverageFilter === 'state') {
+                    return (item?.coverage?.state_media_count ?? 0) > 0;
+                }
+                return true;
+            });
+    }, [news, coverageFilter]);
 
     // Cross-reference: check if a news article title matches any FIMI disinfo keywords
     const fimiKeywords = useMemo(() => fimi?.disinfo_keywords || [], [fimi?.disinfo_keywords]);
@@ -1490,6 +1519,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                                 <span className="text-cyan-300 opacity-90">{item.machine_assessment}</span>
                             </div>
                         )}
+                        <CoverageSpectrumBar coverage={item.coverage} headline={item.title} />
                         {item.link && (
                             <div className="flex justify-between items-center pb-2 mt-2">
                                 <span className="text-[var(--text-muted)] text-[10px]">REFERENCE</span>
@@ -1947,6 +1977,38 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                 )}
             </AnimatePresence>
 
+            {/* Media Spectrum & Blindspot Filter Bar */}
+            {!isMinimized && news.length > 0 && (
+                <div className="px-3 pt-1.5 pb-0.5 flex items-center gap-1 flex-wrap font-mono">
+                    {([
+                        { id: 'all', label: `ALL (${news.length})` },
+                        { id: 'blindspot', label: `BLINDSPOTS (${coverageCounts.blindspot})` },
+                        { id: 'multi', label: `MULTI-SRC (${coverageCounts.multi})` },
+                        { id: 'state', label: `STATE (${coverageCounts.state})` },
+                    ] as const).map((tab) => {
+                        const active = coverageFilter === tab.id;
+                        return (
+                            <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setCoverageFilter(tab.id)}
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded-sm border transition-colors cursor-pointer ${
+                                    active
+                                        ? tab.id === 'blindspot'
+                                            ? 'bg-sky-500/20 text-sky-300 border-sky-500/60'
+                                            : tab.id === 'state'
+                                              ? 'bg-amber-500/20 text-amber-300 border-amber-500/60'
+                                              : 'bg-cyan-500/20 text-cyan-300 border-cyan-500/60'
+                                        : 'bg-black/40 text-[var(--text-muted)] border-cyan-900/40 hover:text-cyan-300 hover:border-cyan-700/60'
+                                }`}
+                            >
+                                {tab.label}
+                            </button>
+                        );
+                    })}
+                </div>
+            )}
+
             <AnimatePresence>
                 {!isMinimized && (
                     <motion.div
@@ -1955,7 +2017,7 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                         exit={{ opacity: 0 }}
                         className="flex-1 overflow-y-auto p-3 flex flex-col gap-2 styled-scrollbar"
                     >
-                        {news.map((item: any, idx: number) => {
+                        {filteredNewsEntries.map(({ item, origIdx }, listIdx: number) => {
                             let bgClass, titleClass, badgeClass;
                             const isBreaking = item.breaking === true;
                             if (isBreaking) {
@@ -1979,31 +2041,34 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                                 titleClass = "text-cyan-300 font-medium";
                                 badgeClass = "bg-green-500/10 text-green-400 border-green-500/30";
                             }
-                            const isExpanded = expandedIndexes.includes(idx);
+                            const isExpanded = expandedIndexes.includes(origIdx);
 
                             return (
                                 <motion.div
-                                    key={idx}
-                                    ref={(el) => { itemRefs.current[idx] = el; }}
-                                    initial={idx < 15 ? { opacity: 0, x: -10 } : { opacity: 1, x: 0 }}
+                                    key={origIdx}
+                                    ref={(el) => { itemRefs.current[origIdx] = el; }}
+                                    initial={listIdx < 15 ? { opacity: 0, x: -10 } : { opacity: 1, x: 0 }}
                                     animate={{ opacity: 1, x: 0 }}
-                                    transition={idx < 15 ? { delay: 0.1 + (idx * 0.05) } : { duration: 0 }}
+                                    transition={listIdx < 15 ? { delay: 0.1 + (listIdx * 0.05) } : { duration: 0 }}
                                     className={`p-2 rounded-sm border-l-[2px] border-r border-t border-b ${bgClass} flex flex-col gap-1 relative group shrink-0`}
                                 >
-                                    <div className="flex items-center justify-between text-[12px] text-[var(--text-secondary)] uppercase tracking-widest">
-                                        <span className="font-bold flex items-center gap-1 text-white">
-                                            {isBreaking && <span className="text-red-400 mr-1">BREAKING</span>}
-                                            &gt;_ {item.source}
+                                    <div className="flex items-center justify-between text-[12px] text-[var(--text-secondary)] uppercase tracking-widest gap-1">
+                                        <span className="font-bold flex items-center gap-1.5 text-white min-w-0 truncate">
+                                            {isBreaking && <span className="text-red-400 mr-0.5 shrink-0">BREAKING</span>}
+                                            <span className="truncate">&gt;_ {item.source}</span>
+                                            <SourceBiasBadge meta={item.source_meta} />
                                         </span>
-                                        <span>[{item.published ? formatTime(item.published) : ''}]</span>
+                                        <span className="shrink-0">[{item.published ? formatTime(item.published) : ''}]</span>
                                     </div>
 
                                     <button
-                                        onClick={() => onArticleClick?.(idx, item.coords?.[0], item.coords?.[1], item.title)}
+                                        onClick={() => onArticleClick?.(origIdx, item.coords?.[0], item.coords?.[1], item.title)}
                                         className={`text-left text-[12px] ${titleClass} hover:text-[var(--text-primary)] transition-colors leading-tight cursor-pointer`}
                                     >
                                         {item.title}
                                     </button>
+
+                                    <CoverageSpectrumBar coverage={item.coverage} headline={item.title} compact />
 
                                     {item.machine_assessment && (
                                         <div className="mt-1 p-1.5 bg-black/60 border border-cyan-800/50 rounded-sm text-[11px] text-cyan-400 font-mono leading-tight relative overflow-hidden shadow-[inset_0_0_10px_rgba(0,255,255,0.05)]">
@@ -2048,9 +2113,9 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                                                 ⚠ DISINFORMATION-LINKED
                                             </span>
                                         )}
-                                        {item.cluster_count > 1 && (
-                                            <button onClick={() => toggleExpand(idx)} className="text-[11px] font-bold font-mono text-cyan-500 bg-[var(--bg-secondary)]/50 hover:text-[var(--text-primary)] hover:bg-[var(--hover-accent)] border border-cyan-500/30 px-1.5 py-0.5 rounded-sm transition-colors cursor-pointer">
-                                                {isExpanded ? '- COLLAPSE' : `+${item.cluster_count - 1} SOURCES`}
+                                        {(item.cluster_count ?? 1) > 1 && (
+                                            <button onClick={() => toggleExpand(origIdx)} className="text-[11px] font-bold font-mono text-cyan-500 bg-[var(--bg-secondary)]/50 hover:text-[var(--text-primary)] hover:bg-[var(--hover-accent)] border border-cyan-500/30 px-1.5 py-0.5 rounded-sm transition-colors cursor-pointer">
+                                                {isExpanded ? '- COLLAPSE' : `+${(item.cluster_count ?? 1) - 1} SOURCES`}
                                             </button>
                                         )}
                                         {item.coords && (
@@ -2070,14 +2135,17 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                                             >
                                                 {item.articles.slice(1).map((subItem: any, subIdx: number) => (
                                                     <div key={subIdx} className="flex flex-col gap-0.5 pl-2 border-l border-cyan-500/20">
-                                                        <div className="flex items-center justify-between text-[11px] uppercase font-bold">
-                                                            <span className="text-white">&gt;_ {subItem.source}</span>
-                                                            <span className={
+                                                        <div className="flex items-center justify-between text-[11px] uppercase font-bold gap-1">
+                                                            <span className="text-white flex items-center gap-1.5 min-w-0 truncate">
+                                                                <span className="truncate">&gt;_ {subItem.source}</span>
+                                                                <SourceBiasBadge meta={subItem.source_meta} />
+                                                            </span>
+                                                            <span className={`shrink-0 ${
                                                                 subItem.risk_score >= 9 ? 'text-red-400' :
                                                                     subItem.risk_score >= 7 ? 'text-orange-400' :
                                                                         subItem.risk_score >= 4 ? 'text-yellow-500' :
                                                                             'text-green-400'
-                                                            }>LVL: {subItem.risk_score}/10</span>
+                                                            }`}>LVL: {subItem.risk_score}/10</span>
                                                         </div>
                                                         <a href={subItem.link} target="_blank" rel="noreferrer" className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors leading-tight">
                                                             {subItem.title}
@@ -2090,6 +2158,20 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                                 </motion.div>
                             )
                         })}
+                        {news.length > 0 && filteredNewsEntries.length === 0 && (
+                            <div className="text-cyan-500/70 text-[11px] tracking-widest font-bold text-center mt-6">
+                                NO STORIES MATCH FILTER
+                                <div className="mt-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setCoverageFilter('all')}
+                                        className="text-[10px] px-2 py-0.5 border border-cyan-500/40 text-cyan-300 hover:bg-cyan-950/40 rounded-sm cursor-pointer"
+                                    >
+                                        RESET TO ALL ({news.length})
+                                    </button>
+                                </div>
+                            </div>
+                        )}
                         {news.length === 0 && (
                             <div className="text-cyan-500/50 text-[10px] tracking-widest font-bold text-center mt-6">
                                 NO NEWS ITEMS LOADED
