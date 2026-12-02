@@ -392,6 +392,7 @@ mesh_dm_router = _load_optional_router("routers.mesh_dm")
 mesh_public_router = _load_optional_router("routers.mesh_public")
 wormhole_router = _load_optional_router("routers.wormhole")
 infonet_router = _load_optional_router("routers.infonet")
+aither_comms_router = _load_optional_router("routers.aither_comms")
 
 if _MESH_ONLY:
     # Empty routers keep include_router() call sites unchanged without loading OSINT.
@@ -3880,6 +3881,7 @@ app.include_router(entity_graph_router)
 app.include_router(intel_feeds_router)
 app.include_router(analytics_router)
 app.include_router(agent_shell_router)
+app.include_router(aither_comms_router)
 
 from services.data_fetcher import update_all_data
 

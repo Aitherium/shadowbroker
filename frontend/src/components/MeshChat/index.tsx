@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import AgentShellPanel from './AgentShellPanel';
+import AitherMeshPanel from './AitherMeshPanel';
+import AitherRelayPanel from './AitherRelayPanel';
 import InfonetTerminalPanel from './InfonetTerminalPanel';
 import {
   INFONET_FLYOUT_MIN_HEIGHT,
@@ -15,14 +17,18 @@ import { endInfonetTerminalSession } from '@/lib/infonetTerminalSession';
 import { requestInfonetLeave } from '@/lib/infonetLeaveNotice';
 import { motion, AnimatePresence } from '@/lib/motion';
 import {
+  AlertTriangle,
   Antenna,
+  ExternalLink,
   Minus,
+  Network,
   Plus,
   Send,
   ArrowUp,
   ArrowDown,
   Radio,
   Shield,
+  ShieldCheck,
   Terminal,
   SquareTerminal,
   UserPlus,
@@ -53,8 +59,8 @@ import {
 import { useMeshChatController } from './useMeshChatController';
 import { RepBadge } from './RepBadge';
 import { timeAgo } from './utils';
-import { MSG_COLORS } from './types';
-import type { MeshChatProps, Tab } from './types';
+import { AIONYN_SIGN_IN_URL, MSG_COLORS } from './types';
+import type { AitherCommsStatus, CommsTab, MeshChatProps, Tab } from './types';
 import ModalPortal from '@/components/ui/ModalPortal';
 
 function describeGateCompatConsentPrompt(action: string): string {
@@ -104,6 +110,8 @@ function describeGateCompatReason(reason: string, gateId: string): string {
 
 const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
   const panelBoxRef = useRef<HTMLDivElement>(null);
+  const [aitherLane, setAitherLane] = useState<'relay' | 'aithermesh' | null>('relay');
+  const [commsStatus, setCommsStatus] = useState<AitherCommsStatus | null>(null);
   const [shellExpanded, setShellExpanded] = useState(false);
   const [shellFlyout, setShellFlyout] = useState<MeshChatFlyoutRect | null>(null);
   const [shellDockHeight, setShellDockHeight] = useState(0);
@@ -342,11 +350,64 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
     onSettingsClick,
   } = ctrl;
 
+  const effectiveTab: CommsTab = aitherLane ?? activeTab;
+  const embedded = Boolean(props.embedded);
+  const bodyExpanded = embedded || expanded;
+  const operatorAuthenticated = Boolean(commsStatus?.operator_authenticated);
+
+  const prevCtrlTabRef = useRef<Tab>(activeTab);
   useEffect(() => {
-    if (activeTab !== 'dms') {
-      setShellExpanded(false);
+    if (prevCtrlTabRef.current !== activeTab) {
+      prevCtrlTabRef.current = activeTab;
+      setAitherLane(null);
     }
   }, [activeTab]);
+
+  useEffect(() => {
+    if (!props.launchRequest) return;
+    setAitherLane(null);
+  }, [props.launchRequest]);
+
+  useEffect(() => {
+    if (!bodyExpanded) return;
+    let cancelled = false;
+    void fetch('/api/aither-comms/status', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: AitherCommsStatus | null) => {
+        if (!cancelled && data && typeof data === 'object') {
+          setCommsStatus(data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [bodyExpanded]);
+
+  const selectTab = useCallback(
+    (nextTab: CommsTab) => {
+      const apply = () => {
+        if (nextTab === 'relay' || nextTab === 'aithermesh') {
+          setAitherLane(nextTab);
+        } else {
+          setAitherLane(null);
+          setActiveTab(nextTab);
+        }
+      };
+      if (effectiveTab === 'infonet' && nextTab !== 'infonet') {
+        requestInfonetLeave(apply);
+      } else {
+        apply();
+      }
+    },
+    [effectiveTab, setActiveTab],
+  );
+
+  useEffect(() => {
+    if (effectiveTab !== 'dms') {
+      setShellExpanded(false);
+    }
+  }, [effectiveTab]);
   const selectedContactTrustSummary = selectedContactInfo
     ? getContactTrustSummary(selectedContactInfo)
     : null;
@@ -444,11 +505,11 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
   }, []);
 
   const panelFlyout =
-    activeTab === 'infonet' ? infonetFlyout : activeTab === 'dms' ? shellFlyout : null;
+    effectiveTab === 'infonet' ? infonetFlyout : effectiveTab === 'dms' ? shellFlyout : null;
   const panelDockHeight =
-    activeTab === 'infonet' ? infonetDockHeight : activeTab === 'dms' ? shellDockHeight : 0;
+    effectiveTab === 'infonet' ? infonetDockHeight : effectiveTab === 'dms' ? shellDockHeight : 0;
   const panelFlyoutMinHeight =
-    activeTab === 'infonet' ? INFONET_FLYOUT_MIN_HEIGHT : SHELL_FLYOUT_MIN_HEIGHT;
+    effectiveTab === 'infonet' ? INFONET_FLYOUT_MIN_HEIGHT : SHELL_FLYOUT_MIN_HEIGHT;
 
   useEffect(() => {
     if (!shellExpanded) return;
@@ -489,32 +550,32 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
   }, [infonetExpanded]);
 
   useEffect(() => {
-    if (!expanded && shellExpanded) {
+    if (!bodyExpanded && shellExpanded) {
       handleShellExpandedChange(false);
     }
-  }, [expanded, shellExpanded, handleShellExpandedChange]);
+  }, [bodyExpanded, shellExpanded, handleShellExpandedChange]);
 
   useEffect(() => {
-    if (activeTab !== 'dms' && shellExpanded) {
+    if (effectiveTab !== 'dms' && shellExpanded) {
       handleShellExpandedChange(false);
     }
-  }, [activeTab, shellExpanded, handleShellExpandedChange]);
+  }, [effectiveTab, shellExpanded, handleShellExpandedChange]);
 
   useEffect(() => {
-    if (activeTab !== 'infonet' && infonetExpanded) {
+    if (effectiveTab !== 'infonet' && infonetExpanded) {
       handleInfonetExpandedChange(false);
     }
-  }, [activeTab, infonetExpanded, handleInfonetExpandedChange]);
+  }, [effectiveTab, infonetExpanded, handleInfonetExpandedChange]);
 
   useEffect(() => {
-    if (activeTab === 'infonet' && expanded && infonetExpanded && !infonetFlyout && panelBoxRef.current) {
+    if (effectiveTab === 'infonet' && bodyExpanded && infonetExpanded && !infonetFlyout && panelBoxRef.current) {
       handleInfonetExpandedChange(true);
     }
-  }, [activeTab, expanded, infonetExpanded, infonetFlyout, handleInfonetExpandedChange]);
+  }, [effectiveTab, bodyExpanded, infonetExpanded, infonetFlyout, handleInfonetExpandedChange]);
 
   const infonetSessionWasActiveRef = useRef(false);
   useEffect(() => {
-    const infonetActive = activeTab === 'infonet' && expanded;
+    const infonetActive = effectiveTab === 'infonet' && bodyExpanded;
     if (infonetActive) {
       infonetSessionWasActiveRef.current = true;
       return;
@@ -522,10 +583,7 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
     if (!infonetSessionWasActiveRef.current) return;
     infonetSessionWasActiveRef.current = false;
     handleInfonetTeardown();
-  }, [activeTab, expanded, handleInfonetTeardown]);
-
-  const embedded = Boolean(props.embedded);
-  const bodyExpanded = embedded || expanded;
+  }, [effectiveTab, bodyExpanded, handleInfonetTeardown]);
 
   return (
     <div
@@ -536,13 +594,13 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
         <div aria-hidden className="pointer-events-none shrink-0" style={{ height: panelDockHeight }} />
       )}
 
-      {/* Single unified box — matches Data Layers panel skin */}
+      {/* Single unified box — Aitherium Obsidian skin */}
       <div
         ref={panelBoxRef}
         className={`${
           embedded && !panelFlyout
             ? 'bg-[#07080B]/95 flex flex-col relative overflow-hidden'
-            : `bg-[#0a0a0a]/90 backdrop-blur-sm border border-cyan-900/40 flex flex-col relative overflow-hidden ${
+            : `bg-[#07080B]/95 backdrop-blur-sm border border-white/[0.1] flex flex-col relative overflow-hidden ${
                 panelFlyout ? 'z-[210] shadow-[0_0_28px_rgba(8,145,178,0.14)]' : ''
               }`
         }`}
@@ -569,18 +627,18 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
         {!embedded && (
           <div
             onClick={() => {
-              if (expanded && activeTab === 'infonet') {
+              if (expanded && effectiveTab === 'infonet') {
                 requestInfonetLeave(() => setExpanded(false));
               } else {
                 setExpanded(!expanded);
               }
             }}
-            className="flex items-center justify-between px-3 py-2.5 cursor-pointer hover:bg-cyan-950/30 transition-colors border-b border-cyan-900/40 shrink-0 select-none"
+            className="flex items-center justify-between px-3 py-2.5 cursor-pointer hover:bg-white/[0.03] transition-colors bg-[#0C0E13] border-b border-white/[0.08] shrink-0 select-none"
           >
             <div className="flex items-center gap-2">
               <Antenna size={16} className="text-cyan-400" />
-              <span className="text-[12px] text-cyan-400 font-mono tracking-widest font-bold">
-                MESHTASTIC CHAT
+              <span className="text-[12px] text-cyan-300 font-mono tracking-widest font-bold">
+                AITHER COMMS
               </span>
               {totalDmNotify > 0 && (
                 <span className="text-[11px] font-mono px-1.5 py-0.5 bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 flex items-center gap-1">
@@ -600,31 +658,55 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
         {/* EXPANDED BODY */}
         {bodyExpanded && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            {/* TAB BAR */}
-            <div className="flex border-b border-white/[0.08] shrink-0">
+            {/* 5-LANE TRUST-TIERED TAB BAR */}
+            <div className="flex items-stretch bg-[#0C0E13] border-b border-white/[0.08] overflow-x-auto styled-scrollbar shrink-0">
               {[
                 {
-                  key: 'dms' as Tab,
+                  key: 'relay' as CommsTab,
+                  label: 'AITHER RELAY',
+                  icon: <ShieldCheck size={10} />,
+                  accent: 'text-emerald-300 border-emerald-400 bg-emerald-500/10',
+                  badge: 0,
+                },
+                {
+                  key: 'aithermesh' as CommsTab,
+                  label: 'AITHERMESH',
+                  icon: <Network size={10} />,
+                  accent: 'text-cyan-300 border-cyan-400 bg-cyan-500/10',
+                  badge: 0,
+                },
+                {
+                  key: 'dms' as CommsTab,
                   label: 'SHELL',
                   icon: <SquareTerminal size={10} />,
+                  accent: 'text-cyan-300 border-cyan-400 bg-cyan-500/10',
                   badge: embedded ? totalDmNotify : 0,
                 },
-                { key: 'infonet' as Tab, label: 'INFONET', icon: <Shield size={10} />, badge: 0 },
-                { key: 'meshtastic' as Tab, label: 'MESHTASTIC', icon: <Radio size={10} />, badge: 0 },
+                {
+                  key: 'infonet' as CommsTab,
+                  label: 'INFONET',
+                  icon: <Shield size={10} />,
+                  accent: 'text-amber-300 border-amber-400 bg-amber-500/10',
+                  badge: 0,
+                },
+                {
+                  key: 'meshtastic' as CommsTab,
+                  label: 'MESHTASTIC',
+                  icon: <Radio size={10} />,
+                  accent: 'text-amber-300 border-amber-400 bg-amber-500/10',
+                  badge: 0,
+                },
               ].map((tab) => (
                 <button
                   key={tab.key}
-                  onClick={() => {
-                    if (activeTab === 'infonet' && tab.key !== 'infonet') {
-                      requestInfonetLeave(() => setActiveTab(tab.key));
-                    } else {
-                      setActiveTab(tab.key);
-                    }
-                  }}
-                  className={`flex-1 flex items-center justify-center gap-1 py-1.5 text-[12px] font-mono tracking-wider transition-colors ${
-                    activeTab === tab.key
-                      ? 'text-cyan-300 bg-cyan-950/50 font-bold border-b border-cyan-500/50'
-                      : 'text-[var(--text-muted)] hover:text-cyan-600 border-b border-cyan-900/20'
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveTab === tab.key}
+                  onClick={() => selectTab(tab.key)}
+                  className={`flex-1 flex items-center justify-center gap-1 px-2 py-2 text-[10px] font-mono tracking-wider whitespace-nowrap border-b-2 transition-colors ${
+                    effectiveTab === tab.key
+                      ? `${tab.accent} font-bold`
+                      : 'text-slate-400 hover:text-slate-200 border-transparent'
                   }`}
                 >
                   {tab.icon}
@@ -635,56 +717,28 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
                 </button>
               ))}
               <button
+                type="button"
                 onClick={() => {
                   setIdentityWizardStatus(null);
                   setIdentityWizardOpen(true);
                 }}
-                className="px-3 flex items-center justify-center border-b border-cyan-900/20 text-[var(--text-muted)] hover:text-cyan-400 hover:bg-cyan-950/30 transition-colors"
+                className="px-2.5 flex items-center justify-center border-b-2 border-transparent text-slate-500 hover:text-cyan-300 hover:bg-white/[0.03] transition-colors shrink-0"
                 title="Identity and OPSEC setup"
               >
                 <UserPlus size={11} />
               </button>
             </div>
 
-            {privacyProfile === 'high' && !wormholeEnabled && activeTab !== 'dms' && activeTab !== 'infonet' && (
-              <div className="px-3 py-2 text-sm font-mono text-red-400/90 border-b border-red-900/30 bg-red-950/20 leading-[1.65] shrink-0">
+            {effectiveTab === 'meshtastic' && privacyProfile === 'high' && !wormholeEnabled && (
+              <div className="px-3 py-2 text-xs font-mono text-red-400/90 border-b border-red-900/30 bg-red-950/20 leading-[1.6] shrink-0">
                 High Privacy is ON but Wormhole is OFF. Private messaging is blocked until
                 Wormhole is enabled.
               </div>
             )}
 
-            {activeTab !== 'dms' && activeTab !== 'infonet' && activeTab !== 'meshtastic' && wormholeEnabled && !wormholeReadyState && (
-              <div className="px-3 py-2 text-sm font-mono text-red-400/90 border-b border-red-900/30 bg-red-950/20 leading-[1.65] shrink-0">
-                Wormhole secure mode is enabled but the local agent is not ready. Dead Drop is
-                blocked until Wormhole is running.
-              </div>
-            )}
-
-            {activeTab !== 'dms' && activeTab !== 'infonet' && activeTab !== 'meshtastic' && wormholeEnabled && wormholeReadyState && (
-              <div className="px-3 py-2 text-sm font-mono text-yellow-400/80 border-b border-yellow-900/20 bg-yellow-950/10 leading-[1.65] shrink-0">
-                Wormhole secure mode is active. Experimental private-lane operations are routed
-                through the local agent and current secure transport paths.
-              </div>
-            )}
-
-            {activeTab !== 'dms' && activeTab !== 'infonet' && activeTab !== 'meshtastic' && wormholeEnabled && wormholeReadyState && !wormholeRnsReady && (
-              <div className="px-3 py-2 text-sm font-mono text-amber-300/90 border-b border-amber-900/30 bg-amber-950/20 leading-[1.65] shrink-0">
-                TRANSITIONAL PRIVATE LANE. Wormhole is up and gate chat is available on the
-                transitional lane. Reticulum is still warming — Dead Drop / DM requires the
-                stronger PRIVATE / STRONG tier and is managed separately.
-              </div>
-            )}
-
-            {activeTab !== 'dms' && activeTab !== 'infonet' && activeTab !== 'meshtastic' && anonymousModeEnabled && !anonymousModeReady && (
-              <div className="px-3 py-2 text-sm font-mono text-red-400/90 border-b border-red-900/30 bg-red-950/20 leading-[1.65] shrink-0">
-                Anonymous mode is active, but hidden transport is not ready. Dead Drop is blocked
-                until Wormhole is running over Tor, I2P, or Mixnet.
-              </div>
-            )}
-
-            {/* No identity warning */}
-            {shouldShowIdentityWarning && activeTab !== 'dms' && activeTab !== 'infonet' && (
-              <div className="px-3 py-2 text-sm font-mono text-yellow-500/80 border-b border-yellow-900/20 bg-yellow-950/10 leading-[1.65] shrink-0">
+            {/* No identity warning (legacy lanes only) */}
+            {effectiveTab === 'meshtastic' && shouldShowIdentityWarning && (
+              <div className="px-3 py-2 text-xs font-mono text-yellow-500/80 border-b border-yellow-900/20 bg-yellow-950/10 leading-[1.6] shrink-0">
                 <Lock size={9} className="inline mr-1" />
                 Run <span className="text-cyan-400">connect</span> in MeshTerminal first, or open
                 <button
@@ -699,36 +753,53 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
               </div>
             )}
 
-            {privateLaneHint && activeTab !== 'dms' && activeTab !== 'infonet' && (
+            {effectiveTab === 'meshtastic' && privateLaneHint && (
               <div
-                className={`px-3 py-2 border-b leading-[1.65] shrink-0 ${
+                className={`px-3 py-2 border-b leading-[1.6] shrink-0 ${
                   privateLaneHint.severity === 'danger'
                     ? 'border-red-900/30 bg-red-950/20 text-red-300'
                     : 'border-amber-900/30 bg-amber-950/10 text-amber-200'
                 }`}
               >
-                <div className="text-[13px] font-mono tracking-[0.18em] mb-1">
+                <div className="text-[11px] font-mono tracking-[0.18em] mb-1">
                   {privateLaneHint.title}
                 </div>
-                <div className="text-sm font-mono">{privateLaneHint.detail}</div>
+                <div className="text-xs font-mono">{privateLaneHint.detail}</div>
               </div>
             )}
 
             {/* CONTENT AREA */}
             <div className="flex-1 overflow-hidden flex flex-col min-h-0">
-              {activeTab === 'dms' && (
+              {effectiveTab === 'relay' && (
+                <AitherRelayPanel
+                  active={bodyExpanded && effectiveTab === 'relay'}
+                  commsStatus={commsStatus}
+                  onStatusLoaded={setCommsStatus}
+                  onFlyTo={props.onFlyTo}
+                />
+              )}
+              {effectiveTab === 'aithermesh' && (
+                <AitherMeshPanel
+                  active={bodyExpanded && effectiveTab === 'aithermesh'}
+                  commsStatus={commsStatus}
+                  onStatusLoaded={setCommsStatus}
+                />
+              )}
+              {effectiveTab === 'dms' && (
                 <AgentShellPanel
-                  active={expanded && activeTab === 'dms'}
+                  active={bodyExpanded && effectiveTab === 'dms'}
                   expanded={shellExpanded}
                   onExpandedChange={handleShellExpandedChange}
                 />
               )}
-              {activeTab === 'infonet' && (
+              {effectiveTab === 'infonet' && (
                 <InfonetTerminalPanel
-                  active={expanded && activeTab === 'infonet'}
+                  active={bodyExpanded && effectiveTab === 'infonet'}
                   expanded={infonetExpanded}
                   wormholeBusy={identityWizardBusy}
                   launchGate={infonetLaunchGate}
+                  operatorAuthenticated={operatorAuthenticated}
+                  commsStatus={commsStatus}
                   onExpandedChange={handleInfonetExpandedChange}
                   onEnterWormhole={enterInfonetWormholeLane}
                   onTeardown={handleInfonetTeardown}
@@ -738,8 +809,25 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
               )}
 
               {/* ─── Meshtastic Tab ─── */}
-              {activeTab === 'meshtastic' && (
+              {effectiveTab === 'meshtastic' && (
                 <>
+                  <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-[#0C0E13] border-b border-amber-500/25 shrink-0">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <AlertTriangle size={11} className="text-amber-400 shrink-0" />
+                      <span className="text-[10px] font-mono tracking-[0.14em] text-amber-300 uppercase truncate">
+                        PUBLIC RF · UNENCRYPTED
+                      </span>
+                    </div>
+                    <span
+                      className={`px-1.5 py-0.5 text-[9px] font-mono tracking-wider border shrink-0 ${
+                        operatorAuthenticated
+                          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                          : 'border-white/10 bg-white/[0.04] text-slate-400'
+                      }`}
+                    >
+                      {operatorAuthenticated ? 'AIONYN OPERATOR' : 'READ-ONLY'}
+                    </span>
+                  </div>
                   <div className="flex items-center gap-1.5 px-3 py-1.5 border-b border-[var(--border-primary)]/30 shrink-0">
                     <select
                       value={meshRegion}
@@ -1091,10 +1179,10 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
               {/* Dead Drop chat UI: Infonet Terminal → Messages */}
             </div>
 
-            {/* INPUT BAR */}
-            {activeTab === 'dms' || activeTab === 'infonet' ? null : (
-            <div className="mx-2 mb-2 mt-1 border border-cyan-800/40 bg-black/30 shrink-0 relative">
-              <span className="absolute -top-[7px] left-3 bg-[var(--bg-primary)] px-1 text-[11px] font-mono text-cyan-700/60 tracking-[0.15em] select-none">INPUT</span>
+            {/* INPUT BAR (Meshtastic only; Relay/Mesh/Shell/Infonet manage their own composers) */}
+            {effectiveTab !== 'meshtastic' ? null : (
+            <div className="mx-2 mb-2 mt-1 border border-white/[0.1] bg-[#0C0E13] shrink-0 relative">
+              <span className="absolute -top-[7px] left-3 bg-[#07080B] px-1 text-[10px] font-mono text-cyan-500/70 tracking-[0.15em] select-none">INPUT</span>
               {/* Destination indicator / error */}
               <div className="flex items-center gap-1 px-3 pt-2.5 pb-0">
                 {sendError ? (
@@ -1102,19 +1190,17 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
                     <span className="text-[11px] font-mono tracking-widest text-red-400/80 uppercase animate-pulse">
                       ✕ {sendError}
                     </span>
-                    {activeTab === 'meshtastic' && (
-                      <button
-                        onClick={() =>
-                          openIdentityWizard({
-                            type: 'err',
-                            text: 'Public mesh send needs a working public identity. Create or reset it here.',
-                          })
-                        }
-                        className="ml-auto px-1.5 py-0.5 text-[11px] font-mono tracking-[0.16em] border border-red-700/40 text-red-300 hover:bg-red-950/20 transition-colors"
-                      >
-                        FIX
-                      </button>
-                    )}
+                    <button
+                      onClick={() =>
+                        openIdentityWizard({
+                          type: 'err',
+                          text: 'Public mesh send needs a working public identity. Create or reset it here.',
+                        })
+                      }
+                      className="ml-auto px-1.5 py-0.5 text-[11px] font-mono tracking-[0.16em] border border-red-700/40 text-red-300 hover:bg-red-950/20 transition-colors"
+                    >
+                      FIX
+                    </button>
                   </>
                 ) : (
                   <span className="text-[11px] font-mono tracking-widest text-[var(--text-muted)] uppercase">
@@ -1130,7 +1216,7 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
                   </span>
                 )}
               </div>
-              {activeTab === 'meshtastic' && !sendError && (!canUsePublicMeshInput || meshQuickStatus) && (
+              {!sendError && (!canUsePublicMeshInput || meshQuickStatus) && (
                 <div
                   className={`px-3 pt-1 text-[12px] font-mono leading-[1.5] ${
                     meshQuickStatus?.type === 'err'
@@ -1144,7 +1230,23 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
                 </div>
               )}
               <div className="flex items-center gap-2 px-3 pb-2 pt-1">
-                {activeTab === 'meshtastic' && !canUsePublicMeshInput ? (
+                {!canUsePublicMeshInput && commsStatus && !operatorAuthenticated ? (
+                  <a
+                    href={AIONYN_SIGN_IN_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2 border border-cyan-500/45 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25 transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-2 text-xs font-mono tracking-[0.16em] uppercase">
+                      <Lock size={11} />
+                      Sign in with Aionyn
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[10px] font-mono text-cyan-300/80">
+                      OPERATOR KEY
+                      <ExternalLink size={10} />
+                    </span>
+                  </a>
+                ) : !canUsePublicMeshInput ? (
                   <button
                     onClick={handleMeshActivationAction}
                     disabled={identityWizardBusy}
@@ -1158,7 +1260,7 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
                       {meshActivationSideLabel}
                     </span>
                   </button>
-                ) : activeTab === 'meshtastic' && meshDirectTarget ? (
+                ) : meshDirectTarget ? (
                   <button
                     onClick={() => {
                       setMeshDirectTarget('');
