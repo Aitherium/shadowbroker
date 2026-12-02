@@ -1709,15 +1709,17 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
     </svg>
   );
 
+  const bodyOpen = !showHeader || !isMinimized;
+
   return (
     <>
     <motion.div
       initial={{ opacity: 0, x: -50 }}
       animate={{ opacity: 1, x: 0 }}
       transition={{ duration: 1 }}
-      className={`w-full flex flex-col pointer-events-none ${isMinimized ? 'flex-shrink-0' : 'flex-1 min-h-0'}`}
+      className={`w-full flex flex-col pointer-events-none ${!bodyOpen ? 'flex-shrink-0' : 'flex-1 min-h-0'}`}
     >
-      {/* Header — only rendered inline when not hoisted into the left PanelDock header */}
+      {/* Header — only rendered inline when not hoisted into the persistent top-left strip */}
       {showHeader && (
         <div className="mb-3 pointer-events-auto">
           <LeftHudToolbar onSettingsClick={onSettingsClick} onLegendClick={onLegendClick} />
@@ -1725,62 +1727,72 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
       )}
 
       {/* Data Layers Box */}
-      <div className={`bg-[#0a0a0a]/90 backdrop-blur-sm border border-cyan-900/40 pointer-events-auto flex flex-col relative overflow-hidden max-h-full ${isMinimized ? 'flex-shrink-0' : 'flex-1 min-h-0'}`}>
-        {/* Header / Toggle */}
-        <div 
-          className={`flex items-center justify-between px-3 py-2.5 cursor-pointer hover:bg-cyan-950/30 transition-colors ${!isMinimized ? 'border-b border-cyan-900/40' : ''}`}
-          onClick={() => setIsMinimized(!isMinimized)}
-        >
-          <div className="flex items-center gap-2">
-            <Layers size={16} className="text-cyan-400" />
-            <span className="text-[12px] text-cyan-400 font-mono tracking-widest font-bold">
-              DATA LAYERS
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            {onResetLayers ? (
+      <div
+        className={`${
+          showHeader
+            ? 'bg-[#0a0a0a]/90 backdrop-blur-sm border border-cyan-900/40'
+            : 'bg-[#07080B]/95'
+        } pointer-events-auto flex flex-col relative overflow-hidden max-h-full ${
+          !bodyOpen ? 'flex-shrink-0' : 'flex-1 min-h-0'
+        }`}
+      >
+        {/* Header / Toggle — hidden on desktop where FloatingPanel already renders the single DATA LAYERS title bar */}
+        {showHeader && (
+          <div 
+            className={`flex items-center justify-between px-3 py-2.5 cursor-pointer hover:bg-cyan-950/30 transition-colors ${!isMinimized ? 'border-b border-cyan-900/40' : ''}`}
+            onClick={() => setIsMinimized(!isMinimized)}
+          >
+            <div className="flex items-center gap-2">
+              <Layers size={16} className="text-cyan-400" />
+              <span className="text-[12px] text-cyan-400 font-mono tracking-widest font-bold">
+                DATA LAYERS
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {onResetLayers ? (
+                <button
+                  type="button"
+                  title={t('layers.resetToDefaults')}
+                  aria-label={t('layers.resetToDefaults')}
+                  className="text-[var(--text-muted)] hover:text-cyan-400 transition-colors"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onResetLayers();
+                  }}
+                >
+                  <RefreshCw size={16} />
+                </button>
+              ) : null}
               <button
-                type="button"
-                title={t('layers.resetToDefaults')}
-                aria-label={t('layers.resetToDefaults')}
-                className="text-[var(--text-muted)] hover:text-cyan-400 transition-colors"
+                title={isAllToggleableLayersOn ? 'Disable all layers' : 'Enable all layers'}
+                className={`${
+                  isAllToggleableLayersOn ? 'text-cyan-400' : 'text-[var(--text-muted)]'
+                } hover:text-cyan-400 transition-colors`}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onResetLayers();
+                  toggleAllLayers();
                 }}
               >
-                <RefreshCw size={16} />
+                {isAllToggleableLayersOn ? (
+                  <ToggleRight size={22} />
+                ) : (
+                  <ToggleLeft size={22} />
+                )}
               </button>
-            ) : null}
-            <button
-              title={isAllToggleableLayersOn ? 'Disable all layers' : 'Enable all layers'}
-              className={`${
-                isAllToggleableLayersOn ? 'text-cyan-400' : 'text-[var(--text-muted)]'
-              } hover:text-cyan-400 transition-colors`}
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleAllLayers();
-              }}
-            >
-              {isAllToggleableLayersOn ? (
-                <ToggleRight size={22} />
+              {isMinimized ? (
+                <Plus size={16} className="text-cyan-400" />
               ) : (
-                <ToggleLeft size={22} />
+                <Minus size={16} className="text-cyan-400" />
               )}
-            </button>
-            {isMinimized ? (
-              <Plus size={16} className="text-cyan-400" />
-            ) : (
-              <Minus size={16} className="text-cyan-400" />
-            )}
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* Layer search + active-only filter (stays above the scrolling list) */}
-        {!isMinimized && (
-          <div className="flex items-center gap-2 px-3 py-2 border-b border-cyan-900/40 flex-shrink-0">
+        {/* Layer search + active-only filter + quick actions (stays above the scrolling list) */}
+        {bodyOpen && (
+          <div className="flex items-center gap-1.5 px-3 py-2 border-b border-white/[0.08] flex-shrink-0">
             <div className="relative flex-1 min-w-0">
-              <Search size={12} className="absolute left-2 top-1/2 -translate-y-1/2 text-cyan-700 pointer-events-none" />
+              <Search size={12} className="absolute left-2 top-1/2 -translate-y-1/2 text-cyan-500/60 pointer-events-none" />
               <input
                 type="search"
                 value={layerQuery}
@@ -1790,14 +1802,14 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
                 }}
                 placeholder="Filter layers or sources"
                 aria-label="Filter data layers by name or source"
-                className="w-full bg-black/40 border border-cyan-900/50 focus:border-cyan-600/70 outline-none pl-7 pr-6 py-1 text-[11px] font-mono text-cyan-200 placeholder:text-cyan-900"
+                className="w-full bg-[#0C0E13] border border-white/[0.09] focus:border-cyan-500/60 outline-none pl-7 pr-6 py-1 text-[11px] font-mono text-cyan-200 placeholder:text-white/30"
               />
               {layerQuery && (
                 <button
                   type="button"
                   onClick={() => setLayerQuery('')}
                   aria-label="Clear layer filter"
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-cyan-700 hover:text-cyan-300"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-white/40 hover:text-cyan-300"
                 >
                   <X size={11} />
                 </button>
@@ -1810,17 +1822,45 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
               title="Show only layers that are switched on"
               className={`shrink-0 px-2 py-1 border text-[9px] font-mono tracking-widest transition-colors ${
                 onlyActiveLayers
-                  ? 'border-cyan-500/70 text-cyan-300 bg-cyan-950/50'
-                  : 'border-cyan-900/50 text-cyan-700 hover:text-cyan-400'
+                  ? 'border-cyan-400/60 text-cyan-200 bg-cyan-500/15'
+                  : 'border-white/[0.09] text-white/50 hover:text-cyan-300 hover:border-white/[0.18]'
               }`}
             >
               ACTIVE
             </button>
+            {!showHeader && onResetLayers && (
+              <button
+                type="button"
+                title={t('layers.resetToDefaults')}
+                aria-label={t('layers.resetToDefaults')}
+                className="shrink-0 p-1 border border-white/[0.09] text-white/45 hover:text-cyan-300 hover:border-cyan-400/40 transition-colors"
+                onClick={onResetLayers}
+              >
+                <RefreshCw size={12} />
+              </button>
+            )}
+            {!showHeader && (
+              <button
+                type="button"
+                title={isAllToggleableLayersOn ? 'Disable all layers' : 'Enable all layers'}
+                aria-label={isAllToggleableLayersOn ? 'Disable all layers' : 'Enable all layers'}
+                className={`shrink-0 p-0.5 transition-colors ${
+                  isAllToggleableLayersOn ? 'text-cyan-400' : 'text-white/40 hover:text-cyan-300'
+                }`}
+                onClick={toggleAllLayers}
+              >
+                {isAllToggleableLayersOn ? (
+                  <ToggleRight size={18} />
+                ) : (
+                  <ToggleLeft size={18} />
+                )}
+              </button>
+            )}
           </div>
         )}
 
         <AnimatePresence>
-          {!isMinimized && (
+          {bodyOpen && (
             <motion.div
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: 'auto', opacity: 1 }}
@@ -2454,25 +2494,33 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
 export function LeftHudToolbar({
   onSettingsClick,
   onLegendClick,
+  compact = false,
 }: {
   onSettingsClick?: () => void;
   onLegendClick?: () => void;
+  compact?: boolean;
 }) {
   const { theme, toggleTheme, hudColor, cycleHudColor } = useTheme();
   return (
     <div
-      className="bg-[#05090d]/85 backdrop-blur-sm border border-cyan-900/40 px-2.5 py-2 pointer-events-auto"
+      className={`bg-[#07080B]/92 backdrop-blur-md border border-white/[0.09] rounded-[3px] shadow-[0_8px_24px_rgba(0,0,0,0.55)] pointer-events-auto ${
+        compact ? 'px-2.5 py-1.5' : 'px-2.5 py-2'
+      }`}
       data-testid="left-hud-toolbar"
     >
-      <div className="text-[9px] text-[var(--text-muted)] font-mono tracking-[0.22em] mb-1.5 opacity-70 truncate">
-        TOP SECRET // SI-TK // NOFORN · KH11-4094 OPS-4168
-      </div>
+      {!compact && (
+        <div className="text-[9px] text-[var(--text-muted)] font-mono tracking-[0.22em] mb-1.5 opacity-70 truncate">
+          TOP SECRET // SI-TK // NOFORN · KH11-4094 OPS-4168
+        </div>
+      )}
       <div className="flex items-center flex-wrap gap-1.5">
-        <h1 className="text-base font-bold tracking-[0.22em] text-[var(--text-heading)] mr-1">FLIR</h1>
+        <h1 className={`${compact ? 'text-xs' : 'text-base'} font-bold tracking-[0.24em] text-[var(--text-heading)] mr-1`}>
+          FLIR
+        </h1>
         <button
           type="button"
           onClick={toggleTheme}
-          className="w-7 h-7 border border-cyan-900/40 hover:border-cyan-500/50 flex items-center justify-center text-cyan-400/70 hover:text-cyan-300 transition-all hover:bg-cyan-950/30"
+          className="w-7 h-7 border border-white/[0.09] bg-[#0C0E13]/80 hover:border-cyan-400/50 flex items-center justify-center text-cyan-300/75 hover:text-cyan-200 transition-all hover:bg-cyan-500/10"
           title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
         >
           {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
@@ -2480,7 +2528,7 @@ export function LeftHudToolbar({
         <button
           type="button"
           onClick={cycleHudColor}
-          className="w-7 h-7 border border-cyan-900/40 hover:border-cyan-500/50 flex items-center justify-center text-cyan-400/70 hover:text-cyan-300 transition-all hover:bg-cyan-950/30"
+          className="w-7 h-7 border border-white/[0.09] bg-[#0C0E13]/80 hover:border-cyan-400/50 flex items-center justify-center text-cyan-300/75 hover:text-cyan-200 transition-all hover:bg-cyan-500/10"
           title={hudColor === 'cyan' ? 'Switch to Matrix HUD' : 'Switch to Cyan HUD'}
         >
           <Palette size={13} />
@@ -2489,7 +2537,7 @@ export function LeftHudToolbar({
           <button
             type="button"
             onClick={onSettingsClick}
-            className="w-7 h-7 border border-cyan-900/40 hover:border-cyan-500/50 flex items-center justify-center text-cyan-400/70 hover:text-cyan-300 transition-all hover:bg-cyan-950/30 group"
+            className="w-7 h-7 border border-white/[0.09] bg-[#0C0E13]/80 hover:border-cyan-400/50 flex items-center justify-center text-cyan-300/75 hover:text-cyan-200 transition-all hover:bg-cyan-500/10 group"
             title="System Settings"
           >
             <Settings
@@ -2502,14 +2550,14 @@ export function LeftHudToolbar({
           <button
             type="button"
             onClick={onLegendClick}
-            className="h-7 px-2 border border-cyan-900/40 hover:border-cyan-500/50 flex items-center justify-center gap-1 text-cyan-400/70 hover:text-cyan-300 transition-all hover:bg-cyan-950/30"
+            className="h-7 px-2 border border-white/[0.09] bg-[#0C0E13]/80 hover:border-cyan-400/50 flex items-center justify-center gap-1 text-cyan-300/75 hover:text-cyan-200 transition-all hover:bg-cyan-500/10"
             title="Map Legend / Icon Key"
           >
             <BookOpen size={11} />
             <span className="text-[10px] font-mono tracking-widest font-bold">KEY</span>
           </button>
         )}
-        <span className="h-7 px-2 border border-cyan-900/40 flex items-center justify-center text-[10px] text-cyan-400/60 font-mono tracking-widest select-none">
+        <span className="h-7 px-2 border border-white/[0.07] bg-[#0C0E13]/60 flex items-center justify-center text-[10px] text-white/45 font-mono tracking-widest select-none">
           v{packageJson.version}
         </span>
       </div>

@@ -80,7 +80,8 @@ textarea:disabled {
 
 /* Styled thin scrollbar for dark HUD UI */
 .styled-scrollbar::-webkit-scrollbar {
-  width: 5px;
+  width: 4px;
+  height: 4px;
 }
 
 .styled-scrollbar::-webkit-scrollbar-track {

@@ -88,7 +88,8 @@ import {
   PanelWorkspaceProvider,
   usePanelWorkspace,
 } from '@/components/panels';
-import { patchPanel } from '@/lib/panelLayout';
+import { bringToFront, patchPanel } from '@/lib/panelLayout';
+import RadialCommandMenu from '@/components/RadialCommandMenu';
 
 // Use dynamic loads for Maplibre to avoid SSR window is not defined errors
 const MaplibreViewer = dynamic(() => import('@/components/MaplibreViewer'), { ssr: false });
@@ -110,9 +111,10 @@ export default function Dashboard() {
 function DashboardInner() {
   const { layout: panelLayout, update: updatePanelLayout, isMobile } = usePanelWorkspace();
   const dockWidths = panelLayout.docks;
-  /** Make sure a workspace panel is visible (un-close + expand) before routing into it. */
+  /** Make sure a workspace panel is visible (un-close + expand + raise) before routing into it. */
   const revealPanel = useCallback(
-    (id: string) => updatePanelLayout((l) => patchPanel(l, id, { closed: false, minimized: false })),
+    (id: string) =>
+      updatePanelLayout((l) => bringToFront(patchPanel(l, id, { closed: false, minimized: false }), id)),
     [updatePanelLayout],
   );
   const viewBoundsRef = useRef<{ south: number; west: number; north: number; east: number } | null>(null);
@@ -139,7 +141,7 @@ function DashboardInner() {
   // close over it without hitting a temporal dead zone.
 
   const [uiVisible, setUiVisible] = useState(true);
-  const [leftOpen, setLeftOpen] = useState(true);
+  const [leftOpen, setLeftOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(true);
   const [tickerOpen, setTickerOpen] = useState(true);
 
@@ -666,15 +668,31 @@ function DashboardInner() {
             <PanelsMenu className="hidden md:block absolute top-2 left-1/2 -translate-x-1/2 z-[8600]" />
             <MobilePanelBar />
 
-            {/* LEFT DOCK — scrollbar on LEFT edge; bounded above the bottom HUD bar */}
-            <PanelDock side="left" open={leftOpen} className="left-6 top-24 bottom-[6.5rem] z-[201]">
+            {/* PERSISTENT COMPACT TOP-LEFT OBSIDIAN TOOLBAR — stays 1 click away even when leftOpen === false */}
+            <div className="hidden md:block absolute top-[5.25rem] left-6 z-[202] pointer-events-auto hud-zone">
               <LeftHudToolbar
+                compact
                 onSettingsClick={() => setSettingsOpen(true)}
                 onLegendClick={() => setLegendOpen(true)}
               />
-            </PanelDock>
+            </div>
 
-            {/* 1. DATA LAYERS (Top) */}
+            {/* RADIAL COMMAND WHEEL + OBSIDIAN COMMAND ORB ([R] hotkey) */}
+            <RadialCommandMenu
+              activeLayers={activeLayers}
+              setActiveLayers={setActiveLayers}
+              onResetLayers={resetActiveLayers}
+              leftDockOpen={leftOpen}
+              onToggleLeftDock={() => setLeftOpen((v) => !v)}
+              onSettingsClick={() => setSettingsOpen(true)}
+              onLegendClick={() => setLegendOpen(true)}
+              onOpenSarAoiEditor={() => setSarAoiEditorOpen(true)}
+            />
+
+            {/* LEFT DOCK — scrollbar on LEFT edge; bounded below the compact toolbar and above the bottom HUD bar */}
+            <PanelDock side="left" open={leftOpen} className="left-6 top-[8.25rem] bottom-[6.5rem] z-[201]" />
+
+            {/* 1. DATA LAYERS (Classic Left Dock) */}
             <FloatingPanel
               id="data-layers"
               title="DATA LAYERS"
@@ -685,7 +703,7 @@ function DashboardInner() {
               dockGrow
               contentCollapsed={leftDataMinimized || !secondaryBootReady}
               minHeight={200}
-              defaultRect={(vp) => ({ x: 24, y: 96, w: 360, h: vp.height - 132 })}
+              defaultRect={(vp) => ({ x: 24, y: 132, w: 360, h: vp.height - 168 })}
             >
                 {secondaryBootReady ? (
                   <ErrorBoundary name="WorldviewLeftPanel">
@@ -720,16 +738,31 @@ function DashboardInner() {
                     />
                   </ErrorBoundary>
                 ) : (
-                  <div className="bg-[#05090d]/95 border border-cyan-900/50 p-4 font-mono text-cyan-500/70">
-                    <div className="text-[11px] tracking-[0.2em] text-cyan-400 font-bold">{t('nav.dataLayers')}</div>
+                  <div className="bg-[#07080B]/95 p-4 font-mono text-cyan-400/70">
+                    <div className="text-[11px] tracking-[0.2em] text-cyan-300 font-bold">{t('nav.dataLayers')}</div>
                     <div className="mt-3 text-[10px] tracking-wider">{t('nav.prioritizingMapFeeds')}</div>
                   </div>
                 )}
             </FloatingPanel>
 
-              {/* 2. MESHTASTIC CHAT (Middle) */}
+              {/* 2. MESHTASTIC CHAT (On-demand Obsidian floating drawer) */}
               {secondaryBootReady && (
-                <FloatingPanel id="mesh-chat" title="MESH CHAT" defaultDock="left" order={10} role="primary">
+                <FloatingPanel
+                  id="mesh-chat"
+                  title="MESH CHAT"
+                  defaultDock={null}
+                  defaultClosed
+                  order={10}
+                  role="primary"
+                  minWidth={320}
+                  minHeight={300}
+                  defaultRect={(vp) => ({
+                    x: 96,
+                    y: 132,
+                    w: 380,
+                    h: Math.max(360, Math.min(540, vp.height - 200)),
+                  })}
+                >
                   <MeshChat
                     onFlyTo={handleFlyTo}
                     expanded={leftMeshExpanded}
@@ -739,14 +772,30 @@ function DashboardInner() {
                     onOpenLiveGate={openLiveGateFromShell}
                     onOpenDeadDrop={openDeadDropFromShell}
                     launchRequest={meshChatLaunchRequest}
+                    embedded
                   />
                 </FloatingPanel>
               )}
 
-              {/* 3. SHODAN CONNECTOR (Bottom) */}
+              {/* 3. SHODAN CONNECTOR (On-demand Obsidian floating drawer) */}
               {secondaryBootReady && (
-                <FloatingPanel id="shodan" title="SHODAN CONNECTOR" defaultDock="left" order={20}>
+                <FloatingPanel
+                  id="shodan"
+                  title="SHODAN CONNECTOR"
+                  defaultDock={null}
+                  defaultClosed
+                  order={20}
+                  minWidth={320}
+                  minHeight={260}
+                  defaultRect={(vp) => ({
+                    x: 128,
+                    y: 140,
+                    w: 400,
+                    h: Math.max(360, Math.min(540, vp.height - 200)),
+                  })}
+                >
                   <ShodanPanel
+                    embedded
                     currentResults={shodanResults}
                     onOpenSettings={() => setSettingsOpen(true)}
                     settingsOpen={settingsOpen}
@@ -763,28 +812,99 @@ function DashboardInner() {
                 </FloatingPanel>
               )}
 
-              {/* 4. RECON + SCM + CYBER */}
+              {/* 4. RECON + SCM + CYBER + CIVIC (On-demand Obsidian floating drawers) */}
               {secondaryBootReady && (
                 <>
-                  <FloatingPanel id="recon" title="RECON TOOLKIT" defaultDock="left" order={30}>
-                    <ReconPanel />
+                  <FloatingPanel
+                    id="recon"
+                    title="RECON TOOLKIT"
+                    defaultDock={null}
+                    defaultClosed
+                    order={30}
+                    minWidth={320}
+                    minHeight={220}
+                    defaultRect={(vp) => ({
+                      x: 160,
+                      y: 148,
+                      w: 400,
+                      h: Math.max(320, Math.min(500, vp.height - 200)),
+                    })}
+                  >
+                    <ReconPanel embedded />
                   </FloatingPanel>
-                  <FloatingPanel id="supply-chain" title="SUPPLY CHAIN" defaultDock="left" order={40}>
-                    <ScmPanel layerEnabled={activeLayers.scm_suppliers} />
+                  <FloatingPanel
+                    id="supply-chain"
+                    title="SUPPLY CHAIN"
+                    defaultDock={null}
+                    defaultClosed
+                    order={40}
+                    minWidth={300}
+                    minHeight={200}
+                    defaultRect={(vp) => ({
+                      x: 192,
+                      y: 156,
+                      w: 380,
+                      h: Math.max(280, Math.min(440, vp.height - 220)),
+                    })}
+                  >
+                    <ScmPanel embedded layerEnabled={activeLayers.scm_suppliers} />
                   </FloatingPanel>
-                  <FloatingPanel id="cyber-threats" title="CYBER THREATS" defaultDock="left" order={50}>
-                    <CyberThreatPanel layerEnabled={activeLayers.cyber_threats} />
+                  <FloatingPanel
+                    id="cyber-threats"
+                    title="CYBER THREATS"
+                    defaultDock={null}
+                    defaultClosed
+                    order={50}
+                    minWidth={300}
+                    minHeight={220}
+                    defaultRect={(vp) => ({
+                      x: 224,
+                      y: 164,
+                      w: 380,
+                      h: Math.max(300, Math.min(480, vp.height - 220)),
+                    })}
+                  >
+                    <CyberThreatPanel embedded layerEnabled={activeLayers.cyber_threats} />
                   </FloatingPanel>
-                  <FloatingPanel id="civic" title="CIVIC — OFFICIALS & ELECTIONS" defaultDock="left" order={55}>
-                    <CivicPanel layerEnabled={activeLayers.civic_representatives} />
+                  <FloatingPanel
+                    id="civic"
+                    title="CIVIC — OFFICIALS & ELECTIONS"
+                    defaultDock={null}
+                    defaultClosed
+                    order={55}
+                    minWidth={320}
+                    minHeight={260}
+                    defaultRect={(vp) => ({
+                      x: 256,
+                      y: 172,
+                      w: 400,
+                      h: Math.max(360, Math.min(540, vp.height - 200)),
+                    })}
+                  >
+                    <CivicPanel embedded layerEnabled={activeLayers.civic_representatives} />
                   </FloatingPanel>
                 </>
               )}
 
-              {/* 5. AI INTEL */}
+              {/* 5. AI INTEL (On-demand Obsidian floating drawer) */}
               {secondaryBootReady && (
-                <FloatingPanel id="ai-intel" title="AI INTEL" defaultDock="left" order={60}>
+                <FloatingPanel
+                  id="ai-intel"
+                  title="AI INTEL"
+                  defaultDock={null}
+                  defaultClosed
+                  order={60}
+                  minWidth={340}
+                  minHeight={280}
+                  defaultRect={(vp) => ({
+                    x: 288,
+                    y: 180,
+                    w: 420,
+                    h: Math.max(380, Math.min(560, vp.height - 200)),
+                  })}
+                >
                   <AIIntelPanel
+                    embedded
                     onFlyTo={handleFlyTo}
                     pinPlacementMode={pinPlacementMode}
                     onPinPlacementModeChange={setPinPlacementMode}
@@ -800,7 +920,7 @@ function DashboardInner() {
             >
               <button
                 onClick={() => setLeftOpen(!leftOpen)}
-                className="flex flex-col items-center gap-1.5 py-5 px-1.5 bg-cyan-950/40 border border-cyan-800/50 border-l-0 rounded-r text-cyan-700 hover:text-cyan-400 hover:bg-cyan-950/60 hover:border-cyan-500/40 transition-colors"
+                className="flex flex-col items-center gap-1.5 py-5 px-1.5 bg-[#07080B]/92 backdrop-blur-md border border-white/[0.09] border-l-0 rounded-r text-cyan-400/75 hover:text-cyan-300 hover:bg-[#0C0E13]/95 hover:border-cyan-400/45 shadow-[0_6px_18px_rgba(0,0,0,0.45)] transition-colors"
               >
                 {leftOpen ? <ChevronLeft size={10} /> : <ChevronRight size={10} />}
                 <span
@@ -820,7 +940,7 @@ function DashboardInner() {
             >
               <button
                 onClick={() => setRightOpen(!rightOpen)}
-                className="flex flex-col items-center gap-1.5 py-5 px-1.5 bg-cyan-950/40 border border-cyan-800/50 border-r-0 rounded-l text-cyan-700 hover:text-cyan-400 hover:bg-cyan-950/60 hover:border-cyan-500/40 transition-colors"
+                className="flex flex-col items-center gap-1.5 py-5 px-1.5 bg-[#07080B]/92 backdrop-blur-md border border-white/[0.09] border-r-0 rounded-l text-cyan-400/75 hover:text-cyan-300 hover:bg-[#0C0E13]/95 hover:border-cyan-400/45 shadow-[0_6px_18px_rgba(0,0,0,0.45)] transition-colors"
               >
                 {rightOpen ? <ChevronRight size={10} /> : <ChevronLeft size={10} />}
                 <span

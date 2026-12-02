@@ -176,6 +176,8 @@ export interface MeshChatProps {
   onOpenLiveGate?: (gate: string) => void;
   onOpenDeadDrop?: (peerId: string, options?: { showSas?: boolean }) => void;
   launchRequest?: { tab: Tab; gate?: string; peerId?: string; showSas?: boolean; nonce: number } | null;
+  /** Rendered inside a FloatingPanel: hide the redundant internal accordion header. */
+  embedded?: boolean;
 }
 
 // Re-export upstream types for convenience

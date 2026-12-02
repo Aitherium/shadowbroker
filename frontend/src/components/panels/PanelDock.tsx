@@ -155,21 +155,21 @@ export function PanelsMenu({ className = '' }: { className?: string }) {
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="flex items-center gap-1.5 px-2.5 py-1 bg-[#05090d]/90 border border-cyan-900/50 text-cyan-500 hover:text-cyan-300 hover:border-cyan-600/60 transition-colors"
+        className="flex items-center gap-1.5 px-2.5 py-1 bg-[#07080B]/92 backdrop-blur-md border border-white/[0.09] rounded-[3px] text-cyan-300/85 hover:text-cyan-200 hover:border-cyan-400/45 hover:bg-[#0C0E13]/95 shadow-[0_6px_20px_rgba(0,0,0,0.45)] transition-colors"
         aria-expanded={open}
         aria-haspopup="menu"
         title="Show, hide and arrange panels"
       >
         <LayoutGrid size={11} />
         <span className="text-[9px] font-mono tracking-[0.25em] font-bold">PANELS</span>
-        {closedCount > 0 && <span className="text-[9px] font-mono text-amber-400">{closedCount} HIDDEN</span>}
+        {closedCount > 0 && <span className="text-[9px] font-mono text-amber-400/90">{closedCount} HIDDEN</span>}
       </button>
       {open && (
         <div
           role="menu"
-          className="absolute left-1/2 -translate-x-1/2 mt-1 w-64 max-h-[70vh] overflow-y-auto styled-scrollbar bg-[#05090d]/95 border border-cyan-900/60 shadow-[0_8px_32px_rgba(0,0,0,0.7)] font-mono text-[10px] z-50"
+          className="absolute left-1/2 -translate-x-1/2 mt-1 w-64 max-h-[70vh] overflow-y-auto styled-scrollbar bg-[#07080B]/96 backdrop-blur-md border border-white/[0.09] rounded-[4px] shadow-[0_14px_40px_rgba(0,0,0,0.82)] font-mono text-[10px] z-50"
         >
-          <div className="px-3 pt-2 pb-1 text-[9px] tracking-[0.25em] text-cyan-700">PANELS</div>
+          <div className="px-3 pt-2 pb-1 text-[9px] tracking-[0.25em] text-white/40">PANELS</div>
           {definitions.map((d) => {
             const s = resolvePanelState(layout, d);
             const where = s.poppedOut ? 'WINDOW' : s.mode === 'floating' ? 'FLOAT' : s.dock.toUpperCase();
@@ -186,17 +186,17 @@ export function PanelsMenu({ className = '' }: { className?: string }) {
                       : patchPanel(l, d.id, { closed: true, poppedOut: false }),
                   )
                 }
-                className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-cyan-950/50 transition-colors"
+                className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-white/[0.05] transition-colors"
               >
-                <span className={`w-3 h-3 border flex items-center justify-center ${s.closed ? 'border-gray-700' : 'border-cyan-600 text-cyan-300'}`}>
+                <span className={`w-3 h-3 border rounded-[2px] flex items-center justify-center ${s.closed ? 'border-white/20' : 'border-cyan-400/70 text-cyan-300 bg-cyan-500/10'}`}>
                   {!s.closed && <Check size={9} />}
                 </span>
-                <span className={`flex-1 truncate tracking-wider ${s.closed ? 'text-gray-500' : 'text-cyan-300'}`}>{d.title}</span>
-                <span className="text-[8px] text-cyan-800 tracking-widest">{s.closed ? '' : s.minimized ? 'MIN' : where}</span>
+                <span className={`flex-1 truncate tracking-wider ${s.closed ? 'text-white/45' : 'text-cyan-200/90'}`}>{d.title}</span>
+                <span className="text-[8px] text-white/35 tracking-widest">{s.closed ? '' : s.minimized ? 'MIN' : where}</span>
               </button>
             );
           })}
-          <div className="mt-1 border-t border-cyan-900/50 px-3 pt-2 pb-1 text-[9px] tracking-[0.25em] text-cyan-700">
+          <div className="mt-1 border-t border-white/[0.08] px-3 pt-2 pb-1 text-[9px] tracking-[0.25em] text-white/40">
             FLOATING ({floatingCount})
           </div>
           {(['tile', 'cascade'] as const).map((kind) => (
@@ -214,12 +214,12 @@ export function PanelsMenu({ className = '' }: { className?: string }) {
                 arrangeFloats(kind);
                 setOpen(false);
               }}
-              className="w-full px-3 py-1.5 text-left text-cyan-400 tracking-wider hover:bg-cyan-950/50 transition-colors disabled:text-gray-600 disabled:hover:bg-transparent"
+              className="w-full px-3 py-1.5 text-left text-cyan-300/85 tracking-wider hover:bg-white/[0.05] transition-colors disabled:text-white/25 disabled:hover:bg-transparent"
             >
               {kind === 'tile' ? 'TILE' : 'CASCADE'}
             </button>
           ))}
-          <div className="mt-1 border-t border-cyan-900/50 px-3 pt-2 pb-1 text-[9px] tracking-[0.25em] text-cyan-700">LAYOUT</div>
+          <div className="mt-1 border-t border-white/[0.08] px-3 pt-2 pb-1 text-[9px] tracking-[0.25em] text-white/40">LAYOUT</div>
           {PANEL_PRESETS.map((p) => (
             <button
               key={p.id}
@@ -230,7 +230,7 @@ export function PanelsMenu({ className = '' }: { className?: string }) {
                 applyPreset(p.id);
                 setOpen(false);
               }}
-              className="w-full px-3 py-1.5 text-left text-cyan-400 tracking-wider hover:bg-cyan-950/50 transition-colors"
+              className="w-full px-3 py-1.5 text-left text-cyan-300/85 tracking-wider hover:bg-white/[0.05] transition-colors"
             >
               {p.label.toUpperCase()}
             </button>
@@ -242,7 +242,7 @@ export function PanelsMenu({ className = '' }: { className?: string }) {
               resetLayout();
               setOpen(false);
             }}
-            className="w-full flex items-center gap-2 px-3 py-2 text-left text-amber-400/90 tracking-wider hover:bg-amber-950/30 border-t border-cyan-900/50 transition-colors"
+            className="w-full flex items-center gap-2 px-3 py-2 text-left text-amber-400/90 tracking-wider hover:bg-amber-950/30 border-t border-white/[0.08] transition-colors"
           >
             <RotateCcw size={10} /> RESET LAYOUT
           </button>
@@ -263,7 +263,7 @@ export function MobilePanelBar() {
   return (
     <nav
       aria-label="Panels"
-      className="fixed left-0 right-0 bottom-0 z-[8800] flex items-stretch gap-1 px-1 overflow-x-auto bg-[#03080c]/95 border-t border-cyan-900/60 hud-zone"
+      className="fixed left-0 right-0 bottom-0 z-[8800] flex items-stretch gap-1 px-1 overflow-x-auto bg-[#07080B]/96 backdrop-blur-md border-t border-white/[0.09] hud-zone"
       style={{ height: MOBILE_BAR_HEIGHT, paddingBottom: 'env(safe-area-inset-bottom)' }}
     >
       {definitions.map((d) => {
@@ -274,8 +274,8 @@ export function MobilePanelBar() {
             type="button"
             aria-pressed={on}
             onClick={() => setMobileActive(on ? null : d.id)}
-            className={`shrink-0 px-3 my-1.5 text-[10px] font-mono tracking-[0.15em] font-bold border whitespace-nowrap ${
-              on ? 'text-cyan-200 border-cyan-400 bg-cyan-900/50' : 'text-cyan-600 border-cyan-900/60 active:bg-cyan-950/60'
+            className={`shrink-0 px-3 my-1.5 text-[10px] font-mono tracking-[0.15em] font-semibold border rounded-[2px] whitespace-nowrap transition-colors ${
+              on ? 'text-cyan-200 border-cyan-400/70 bg-cyan-500/15' : 'text-white/55 border-white/[0.09] active:bg-white/[0.07]'
             }`}
           >
             {d.title.split(' — ')[0]}

@@ -27,9 +27,11 @@ interface CyberPayload {
 
 interface Props {
   layerEnabled?: boolean;
+  /** Rendered inside a FloatingPanel: hide the redundant internal accordion header. */
+  embedded?: boolean;
 }
 
-export default function CyberThreatPanel({ layerEnabled = false }: Props) {
+export default function CyberThreatPanel({ layerEnabled = false, embedded = false }: Props) {
   const { t } = useTranslation();
   const [isMinimized, setIsMinimized] = useState(true);
   const [data, setData] = useState<CyberPayload | null>(null);
@@ -61,41 +63,78 @@ export default function CyberThreatPanel({ layerEnabled = false }: Props) {
   const threats = data?.threats || [];
   const threatLevel = data?.stats?.threat_level || '—';
 
-  return (
-    <div className="pointer-events-auto flex-shrink-0 border border-amber-700/40 bg-black/75 backdrop-blur-sm shadow-[0_0_18px_rgba(245,158,11,0.10)]">
-      <div
-        className="flex items-center justify-between border-b border-amber-700/30 bg-amber-950/20 px-3 py-2.5 cursor-pointer hover:bg-amber-950/40 transition-colors"
-        onClick={() => setIsMinimized((prev) => !prev)}
-      >
-        <div className="flex items-center gap-2">
-          <AlertTriangle size={16} className="text-amber-400" />
-          <span className="text-[12px] font-mono font-bold tracking-widest text-amber-400">
-            {t('layers.cyberThreats').toUpperCase()}
-          </span>
-          {layerEnabled && threats.length > 0 && (
-            <span className="text-[11px] font-mono px-1.5 py-0.5 bg-red-900/30 border border-red-700/40 text-red-300 tracking-wider">
-              {threats.length} ACTIVE
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              refresh();
-            }}
-            title="Refresh CISA KEV overlay"
-            className="text-amber-600 transition-colors hover:text-amber-400 p-0.5"
-          >
-            <RefreshCw size={11} className={loading ? 'animate-spin' : ''} />
-          </button>
-          {isMinimized ? <Plus size={16} className="text-amber-400" /> : <Minus size={16} className="text-amber-400" />}
-        </div>
-      </div>
+  const bodyOpen = embedded || !isMinimized;
 
-      {!isMinimized && (
-        <div className="px-3 py-2 max-h-52 overflow-y-auto styled-scrollbar space-y-1.5">
+  return (
+    <div
+      className={
+        embedded
+          ? 'pointer-events-auto flex flex-col flex-1 min-h-0 bg-[#07080B]/95'
+          : 'pointer-events-auto flex-shrink-0 border border-amber-700/40 bg-black/75 backdrop-blur-sm shadow-[0_0_18px_rgba(245,158,11,0.10)]'
+      }
+    >
+      {!embedded && (
+        <div
+          className="flex items-center justify-between border-b border-amber-700/30 bg-amber-950/20 px-3 py-2.5 cursor-pointer hover:bg-amber-950/40 transition-colors"
+          onClick={() => setIsMinimized((prev) => !prev)}
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle size={16} className="text-amber-400" />
+            <span className="text-[12px] font-mono font-bold tracking-widest text-amber-400">
+              {t('layers.cyberThreats').toUpperCase()}
+            </span>
+            {layerEnabled && threats.length > 0 && (
+              <span className="text-[11px] font-mono px-1.5 py-0.5 bg-red-900/30 border border-red-700/40 text-red-300 tracking-wider">
+                {threats.length} ACTIVE
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                refresh();
+              }}
+              title="Refresh CISA KEV overlay"
+              className="text-amber-600 transition-colors hover:text-amber-400 p-0.5"
+            >
+              <RefreshCw size={11} className={loading ? 'animate-spin' : ''} />
+            </button>
+            {isMinimized ? <Plus size={16} className="text-amber-400" /> : <Minus size={16} className="text-amber-400" />}
+          </div>
+        </div>
+      )}
+
+      {bodyOpen && (
+        <div
+          className={`px-3 py-2 overflow-y-auto styled-scrollbar space-y-1.5 ${
+            embedded ? 'flex-1 min-h-0' : 'max-h-52'
+          }`}
+        >
+          {embedded && (
+            <div className="flex items-center justify-between gap-2 pb-1 border-b border-white/[0.06]">
+              <div className="flex items-center gap-2">
+                {layerEnabled && threats.length > 0 ? (
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 bg-red-900/30 border border-red-700/40 text-red-300 tracking-wider">
+                    {threats.length} ACTIVE
+                  </span>
+                ) : (
+                  <span className="text-[10px] font-mono tracking-widest text-amber-400/75">
+                    CISA KEV FEED
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={refresh}
+                title="Refresh CISA KEV overlay"
+                className="text-amber-500/80 transition-colors hover:text-amber-300 p-1"
+              >
+                <RefreshCw size={12} className={loading ? 'animate-spin' : ''} />
+              </button>
+            </div>
+          )}
           {!layerEnabled ? (
             <div className="text-[11px] font-mono tracking-wider text-amber-600/70 py-1">
               Enable the Cyber Threats layer to load CISA KEV.

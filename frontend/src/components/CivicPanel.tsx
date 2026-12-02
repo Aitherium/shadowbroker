@@ -38,6 +38,8 @@ import { setResolvedTwinCounty } from '@/lib/twinTown';
 
 interface Props {
   layerEnabled?: boolean;
+  /** Rendered inside a FloatingPanel: hide the redundant internal accordion header. */
+  embedded?: boolean;
 }
 
 type Loaded = {
@@ -139,7 +141,7 @@ function GroupBlock({ group, focused }: { group: CivicGroup; focused: boolean })
   );
 }
 
-export default function CivicPanel({ layerEnabled = false }: Props) {
+export default function CivicPanel({ layerEnabled = false, embedded = false }: Props) {
   const [isMinimized, setIsMinimized] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -218,39 +220,77 @@ export default function CivicPanel({ layerEnabled = false }: Props) {
   const focusGroup: CivicGroupKey | null = groupForBoundaryKind(data?.request.focusKind);
   const htv = lookup?.how_to_vote;
 
-  return (
-    <div className="pointer-events-auto flex-shrink-0 border border-violet-700/40 bg-black/75 backdrop-blur-sm shadow-[0_0_18px_rgba(139,92,246,0.10)]">
-      <div
-        className="flex items-center justify-between border-b border-violet-700/30 bg-violet-950/20 px-3 py-2.5 cursor-pointer hover:bg-violet-950/40 transition-colors"
-        onClick={() => setIsMinimized((prev) => !prev)}
-      >
-        <div className="flex items-center gap-2">
-          <Landmark size={16} className="text-violet-400" />
-          <span className="text-[12px] font-mono font-bold tracking-widest text-violet-400">CIVIC</span>
-          {lookup?.matched && lookup.state && (
-            <span className="text-[11px] font-mono px-1.5 py-0.5 bg-violet-900/30 border border-violet-700/40 text-violet-300 tracking-wider">
-              {lookup.state}
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              lookupCenter();
-            }}
-            title="Who represents the map centre"
-            className="text-violet-500 transition-colors hover:text-violet-300 p-0.5"
-          >
-            {loading ? <RefreshCw size={11} className="animate-spin" /> : <LocateFixed size={12} />}
-          </button>
-          {isMinimized ? <Plus size={16} className="text-violet-400" /> : <Minus size={16} className="text-violet-400" />}
-        </div>
-      </div>
+  const bodyOpen = embedded || !isMinimized;
 
-      {!isMinimized && (
-        <div className="px-3 py-2 max-h-[28rem] overflow-y-auto styled-scrollbar space-y-1.5">
+  return (
+    <div
+      className={
+        embedded
+          ? 'pointer-events-auto flex flex-col flex-1 min-h-0 bg-[#07080B]/95'
+          : 'pointer-events-auto flex-shrink-0 border border-violet-700/40 bg-black/75 backdrop-blur-sm shadow-[0_0_18px_rgba(139,92,246,0.10)]'
+      }
+    >
+      {!embedded && (
+        <div
+          className="flex items-center justify-between border-b border-violet-700/30 bg-violet-950/20 px-3 py-2.5 cursor-pointer hover:bg-violet-950/40 transition-colors"
+          onClick={() => setIsMinimized((prev) => !prev)}
+        >
+          <div className="flex items-center gap-2">
+            <Landmark size={16} className="text-violet-400" />
+            <span className="text-[12px] font-mono font-bold tracking-widest text-violet-400">CIVIC</span>
+            {lookup?.matched && lookup.state && (
+              <span className="text-[11px] font-mono px-1.5 py-0.5 bg-violet-900/30 border border-violet-700/40 text-violet-300 tracking-wider">
+                {lookup.state}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                lookupCenter();
+              }}
+              title="Who represents the map centre"
+              className="text-violet-500 transition-colors hover:text-violet-300 p-0.5"
+            >
+              {loading ? <RefreshCw size={11} className="animate-spin" /> : <LocateFixed size={12} />}
+            </button>
+            {isMinimized ? <Plus size={16} className="text-violet-400" /> : <Minus size={16} className="text-violet-400" />}
+          </div>
+        </div>
+      )}
+
+      {bodyOpen && (
+        <div
+          className={`px-3 py-2 overflow-y-auto styled-scrollbar space-y-1.5 ${
+            embedded ? 'flex-1 min-h-0' : 'max-h-[28rem]'
+          }`}
+        >
+          {embedded && (
+            <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/[0.06]">
+              <div className="flex items-center gap-2">
+                {lookup?.matched && lookup.state ? (
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 bg-violet-900/30 border border-violet-700/40 text-violet-300 tracking-wider">
+                    {lookup.state}
+                  </span>
+                ) : (
+                  <span className="text-[10px] font-mono tracking-widest text-violet-400/75">
+                    US JURISDICTIONS
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={lookupCenter}
+                title="Who represents the map centre"
+                className="flex items-center gap-1.5 px-2 py-0.5 border border-violet-500/30 bg-violet-950/30 text-[10px] font-mono tracking-wider text-violet-300 hover:border-violet-400/60 hover:text-violet-100 transition-colors"
+              >
+                {loading ? <RefreshCw size={11} className="animate-spin" /> : <LocateFixed size={11} />}
+                <span>MAP CENTRE</span>
+              </button>
+            </div>
+          )}
           {!data && !error && !loading && (
             <div className="text-[11px] font-mono tracking-wider text-violet-500/80 py-1 leading-snug">
               {layerEnabled

@@ -118,7 +118,7 @@ function HeaderButton({ title, onClick, children }: { title: string; onClick: ()
         e.stopPropagation();
         onClick();
       }}
-      className="w-5 h-5 flex items-center justify-center text-cyan-700 hover:text-cyan-300 hover:bg-cyan-950/60 transition-colors"
+      className="w-5 h-5 rounded-[2px] flex items-center justify-center text-white/40 hover:text-cyan-300 hover:bg-white/[0.07] transition-colors"
     >
       {children}
     </button>
@@ -128,8 +128,8 @@ function HeaderButton({ title, onClick, children }: { title: string; onClick: ()
 /** Visible diagonal grip in the bottom-right corner of a floating panel. */
 function CornerGrip() {
   return (
-    <svg width="14" height="14" viewBox="0 0 14 14" className="absolute bottom-[2px] right-[2px] pointer-events-none text-cyan-500/70" aria-hidden>
-      <path d="M13 5 L5 13 M13 9 L9 13 M13 1 L1 13" stroke="currentColor" strokeWidth="1.3" />
+    <svg width="14" height="14" viewBox="0 0 14 14" className="absolute bottom-[2px] right-[2px] pointer-events-none text-white/25" aria-hidden>
+      <path d="M13 5 L5 13 M13 9 L9 13 M13 1 L1 13" stroke="currentColor" strokeWidth="1.2" />
     </svg>
   );
 }
@@ -380,16 +380,17 @@ export default function FloatingPanel({
       <div
         data-panel-id={id}
         data-panel-mode="mobile-sheet"
-        className="fixed left-0 right-0 z-[8700] flex flex-col bg-[#03080c]/95 border-t border-cyan-800/60 shadow-[0_-8px_32px_rgba(0,0,0,0.7)]"
+        className="fixed left-0 right-0 z-[8700] flex flex-col bg-[#07080B]/96 backdrop-blur-md border-t border-white/[0.1] shadow-[0_-8px_32px_rgba(0,0,0,0.8)]"
         style={{ bottom: MOBILE_BAR_HEIGHT, height: '58dvh', direction: 'ltr' }}
       >
-        <div className="flex items-center gap-2 h-10 shrink-0 px-3 border-b border-cyan-900/50">
-          <span className="flex-1 min-w-0 truncate text-[11px] font-mono tracking-[0.2em] text-cyan-400 font-bold">{title}</span>
+        <div className="flex items-center gap-2 h-10 shrink-0 px-3 bg-[#0C0E13]/95 border-b border-white/[0.08]">
+          <span className="w-1.5 h-1.5 rounded-full bg-cyan-400/80 shrink-0" aria-hidden />
+          <span className="flex-1 min-w-0 truncate text-[11px] font-mono tracking-[0.2em] text-cyan-200/90 font-semibold">{title}</span>
           <button
             type="button"
             aria-label={`Close ${title}`}
             onClick={() => ws.setMobileActive(null)}
-            className="w-9 h-9 flex items-center justify-center text-cyan-500 active:bg-cyan-950/60"
+            className="w-9 h-9 flex items-center justify-center text-white/55 hover:text-cyan-300 active:bg-white/[0.08]"
           >
             <X size={18} />
           </button>
@@ -414,9 +415,12 @@ export default function FloatingPanel({
   const hideBody = minimized || state.poppedOut;
 
   // ── title bar ────────────────────────────────────────────────────────────
+  const isTopFloat = isFloating && state.z > 0 && state.z === topZ(ws.layout);
   const header = (
     <div
-      className="flex items-center gap-1 h-[22px] shrink-0 px-1 bg-[#03080c]/95 border border-cyan-900/50 border-b-0 cursor-grab active:cursor-grabbing select-none"
+      className={`flex items-center gap-1.5 h-[26px] shrink-0 px-2 bg-[#0C0E13]/95 cursor-grab active:cursor-grabbing select-none transition-colors ${
+        hideBody ? '' : 'border-b border-white/[0.08]'
+      } ${isTopFloat ? 'border-t border-t-cyan-400/50' : ''}`}
       style={{ touchAction: 'none' }}
       onPointerDown={beginMove}
       onDoubleClick={(e) => {
@@ -425,8 +429,16 @@ export default function FloatingPanel({
       title="Drag to move · double-click to maximize/restore"
       data-panel-header={id}
     >
-      <GripVertical size={11} className="text-cyan-800 shrink-0" />
-      <span className="flex-1 min-w-0 truncate text-[9px] font-mono tracking-[0.2em] text-cyan-600/80 font-bold">
+      <GripVertical size={11} className="text-white/25 shrink-0" />
+      <span
+        className={`w-1.5 h-1.5 rounded-full shrink-0 transition-colors ${
+          isTopFloat
+            ? 'bg-cyan-400 shadow-[0_0_6px_rgba(34,211,238,0.55)]'
+            : 'bg-cyan-400/55'
+        }`}
+        aria-hidden
+      />
+      <span className="flex-1 min-w-0 truncate text-[9.5px] font-mono tracking-[0.2em] text-cyan-100/85 font-semibold">
         {title}
         {state.poppedOut ? ' · POPPED OUT' : ''}
       </span>
@@ -500,7 +512,7 @@ export default function FloatingPanel({
           data-panel-mode="floating"
           data-maximized={state.maximized ? 'true' : undefined}
           data-content-collapsed={contentCollapsed ? 'true' : undefined}
-          className="absolute pointer-events-auto flex flex-col overflow-visible bg-[#03080c]/40 shadow-[0_8px_32px_rgba(0,0,0,0.6)] outline outline-1 outline-cyan-900/40"
+          className="absolute pointer-events-auto flex flex-col overflow-visible bg-[#07080B]/95 backdrop-blur-md border border-white/[0.09] rounded-[4px] shadow-[0_14px_40px_rgba(0,0,0,0.78)]"
           style={{
             left: r.x,
             top: r.y,
@@ -557,7 +569,7 @@ export default function FloatingPanel({
           data-panel-id={id}
           data-panel-mode="docked"
           data-content-collapsed={contentCollapsed ? 'true' : undefined}
-          className="relative pointer-events-auto flex flex-col overflow-hidden"
+          className="relative pointer-events-auto flex flex-col overflow-hidden bg-[#07080B]/92 backdrop-blur-md border border-white/[0.09] rounded-[3px] shadow-[0_8px_24px_rgba(0,0,0,0.55)]"
           style={{ order, direction: 'ltr', ...heightStyle }}
         >
           {header}
@@ -566,7 +578,7 @@ export default function FloatingPanel({
           {popout}
           {!hideBody && !contentCollapsed && (
             <div
-              className="shrink-0 flex items-center justify-center cursor-row-resize bg-[#03080c]/90 border border-t-0 border-cyan-900/50 hover:bg-cyan-950/70 group"
+              className="shrink-0 flex items-center justify-center cursor-row-resize bg-[#0C0E13]/90 border-t border-white/[0.08] hover:bg-cyan-500/15 group transition-colors"
               style={{ height: SPLITTER_H, touchAction: 'none' }}
               title="Drag to resize this panel · double-click for automatic height"
               onPointerDown={beginDockResize}
@@ -576,7 +588,7 @@ export default function FloatingPanel({
               aria-orientation="horizontal"
               aria-label={`Resize ${title}`}
             >
-              <div className="h-[2px] w-8 bg-cyan-800/70 group-hover:bg-cyan-400 transition-colors" />
+              <div className="h-[2px] w-8 rounded-full bg-white/15 group-hover:bg-cyan-400/80 transition-colors" />
             </div>
           )}
         </div>,
