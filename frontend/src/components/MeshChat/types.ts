@@ -107,8 +107,124 @@ export interface GateReplyContext {
 }
 
 export type Tab = 'infonet' | 'meshtastic' | 'dms';
+export type CommsTab = 'relay' | 'aithermesh' | Tab;
 export type DMView = 'contacts' | 'inbox' | 'chat' | 'muted';
 export type DmTransportMode = 'reticulum' | 'relay' | 'ready' | 'hidden' | 'degraded' | 'blocked';
+
+export interface AitherCommsSignature {
+  alg: string;
+  scheme: string;
+  key_id: string;
+  public_key?: string;
+  digest?: string;
+  sig: string;
+  verified: boolean;
+}
+
+export interface AitherRelayPin {
+  lat: number;
+  lon: number;
+  label: string;
+  source?: string;
+  summary?: string;
+  create_decision_card?: boolean;
+}
+
+export interface AitherRelayChannel {
+  id: string;
+  name: string;
+  topic?: string;
+  message_count: number;
+  last_message_at: string | null;
+  private: boolean;
+}
+
+export interface AitherRelayMessage {
+  id: string;
+  channel: string;
+  sender: string;
+  sender_role?: string;
+  text: string;
+  kind: 'message' | 'pin' | 'system' | string;
+  mentions?: string[];
+  pin?: AitherRelayPin | null;
+  signature?: AitherCommsSignature | null;
+  flux_published?: boolean;
+  upstream_synced?: boolean;
+  created_at: string;
+  ts: number;
+}
+
+export interface AitherMeshPeer {
+  id: string;
+  hostname: string;
+  ip: string;
+  ips?: string[];
+  online: boolean;
+  last_seen: string | null;
+  user?: string;
+  tags?: string[];
+  is_local?: boolean;
+}
+
+export interface AitherMeshEnvelope {
+  id: string;
+  sender: string;
+  sender_node?: string;
+  recipient: string;
+  text: string;
+  signature?: AitherCommsSignature | null;
+  flux_published?: boolean;
+  created_at: string;
+  ts: number;
+}
+
+export interface AitherCommsStatus {
+  ok: boolean;
+  operator_authenticated: boolean;
+  operator?: string | null;
+  aither_relay: {
+    reachable: boolean;
+    mode: string;
+    active_rooms: number;
+    channels: string[];
+    discord_mirror?: boolean;
+    discord_mirror_hint?: string;
+  };
+  aither_flux: {
+    reachable: boolean;
+    sse_enabled: boolean;
+    stream_path: string;
+    subscribers: number;
+    transport?: string;
+  };
+  aither_mesh: {
+    reachable: boolean;
+    mode: string;
+    peer_count: number;
+    online_count: number;
+    overlay_cidr: string;
+    signing_algorithm: string;
+    awseal_enabled: boolean;
+    node_id?: string;
+    public_key_hex?: string;
+  };
+  external_lanes: {
+    infonet: {
+      trust_tier: string;
+      label: string;
+      bridge_reachable: boolean;
+      bridge_status: string;
+    };
+    meshtastic: {
+      trust_tier: string;
+      label: string;
+    };
+  };
+  timestamp: string;
+}
+
+export const AIONYN_SIGN_IN_URL = 'https://aionyn.aitherium.com';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 

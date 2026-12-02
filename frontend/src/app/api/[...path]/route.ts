@@ -13,6 +13,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 import { resolveAdminSessionToken } from '@/lib/server/adminSessionStore';
+import { getServerAdminKey, resolveAitherOperator } from '@/lib/aitherOperatorAuth';
+
+export const dynamic = 'force-dynamic';
+export const runtime = 'nodejs';
 
 // Headers that must not be forwarded to the backend.
 const STRIP_REQUEST = new Set([
@@ -21,6 +25,7 @@ const STRIP_REQUEST = new Set([
   'proxy-authenticate',
   'proxy-authorization',
   'x-admin-key',
+  'x-aither-operator',
   'te',
   'trailers',
   'transfer-encoding',
@@ -71,13 +76,20 @@ function isSensitiveProxyPath(pathSegments: string[]): boolean {
     return true;
   }
   if (pathSegments[0] === 'settings') return true;
+  if (pathSegments[0] === 'aither-comms') return true;
   if (joined === 'mesh/infonet/ingest') return true;
+  if (joined === 'mesh/infonet/swarm/join') return true;
   if (joined === 'mesh/meshtastic/send') return true;
   // mesh/peers and all tools/* use require_local_operator on the backend and
   // need X-Admin-Key injected on the server-side proxy leg.
   if (pathSegments[0] === 'mesh' && pathSegments[1] === 'peers') return true;
   if (pathSegments[0] === 'tools') return true;
   return false;
+}
+
+function isSseProxyPath(pathSegments: string[]): boolean {
+  const joined = pathSegments.join('/');
+  return joined === 'aither-comms/flux/stream' || joined === 'mesh/events';
 }
 
 function normalizeHeaderHost(host: string | null): string {
@@ -333,27 +345,46 @@ async function proxy(req: NextRequest, pathSegments: string[]): Promise<NextResp
     });
     if (isSensitiveProxyPath(pathSegments)) {
       // Issues #249 / #254: gate the server-side admin-key injection on
-      // either a valid admin session cookie OR a same-origin request.
-      // Cross-origin webpages must not silently inherit the operator's
-      // ADMIN_KEY just by being open in the same browser.
+      // a valid admin session cookie, a verified Aionyn / AitherIdentity
+      // operator session, OR a same-origin request outside LAN mode.
+      // Cross-origin webpages and anonymous internet visitors must never
+      // receive X-Admin-Key.
       const cookieToken = req.cookies.get(ADMIN_COOKIE)?.value || '';
       const sessionAdminKey = resolveAdminSessionToken(cookieToken) || '';
+      const serverAdminKey = getServerAdminKey();
       const allowEnvKeyInjection = canUseEnvAdminKey(req, pathSegments);
       let injectedAdmin = '';
+      let injectedOperator = '';
+
       if (sessionAdminKey) {
-        // Authenticated session always works — Origin doesn't matter
-        // because the cookie itself is same-site / strict.
+        // Authenticated admin-session cookie always works — Origin doesn't
+        // matter because the cookie itself is SameSite=strict.
         injectedAdmin = sessionAdminKey;
-      } else if (allowEnvKeyInjection && process.env.ADMIN_KEY) {
-        // Fall back to the server-side ADMIN_KEY only for legitimate
-        // callers (same-origin dashboard, Tauri shell, server-to-server).
-        injectedAdmin = process.env.ADMIN_KEY;
+      } else {
+        const aitherOperator = await resolveAitherOperator(req);
+        const csrfSafe =
+          aitherOperator.authMethod === 'bearer' || isSameOriginOrNonBrowser(req);
+        if (aitherOperator.authorized && csrfSafe && serverAdminKey) {
+          injectedAdmin = serverAdminKey;
+          if (aitherOperator.username) {
+            injectedOperator = aitherOperator.username;
+          }
+        } else if (allowEnvKeyInjection && serverAdminKey) {
+          // Fall back to the server-side admin key only for legitimate
+          // local/dev callers outside LAN mode.
+          injectedAdmin = serverAdminKey;
+        }
       }
+
       if (injectedAdmin) {
         forwardHeaders.set('X-Admin-Key', injectedAdmin);
       }
+      if (injectedOperator) {
+        forwardHeaders.set('X-Aither-Operator', injectedOperator);
+      }
     }
 
+    const isSse = isSseProxyPath(pathSegments);
     const isBodyless = req.method === 'GET' || req.method === 'HEAD';
     let upstream: Response | null = null;
     const requestInit: RequestInit & { duplex?: 'half' } = {
@@ -361,13 +392,16 @@ async function proxy(req: NextRequest, pathSegments: string[]): Promise<NextResp
       headers: forwardHeaders,
       cache: 'no-store',
     };
+    if (isSse && req.signal) {
+      requestInit.signal = req.signal;
+    }
     if (!isBodyless) {
       const body = await req.text();
       if (body.length > 0) {
         requestInit.body = body;
       }
     }
-    const maxAttempts = isBodyless ? 18 : 1;
+    const maxAttempts = isSse ? 2 : isBodyless ? 18 : 1;
     let fetchError: unknown = null;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       try {
@@ -403,7 +437,20 @@ async function proxy(req: NextRequest, pathSegments: string[]): Promise<NextResp
         responseHeaders.set(key, value);
       }
     });
-    if (isSensitiveProxyPath(pathSegments) || isSensitiveMeshPath) {
+
+    const upstreamContentType = (upstream.headers.get('content-type') || '').toLowerCase();
+    const streamingSse = (isSse && upstream.ok) || upstreamContentType.includes('text/event-stream');
+    if (streamingSse) {
+      responseHeaders.set(
+        'Content-Type',
+        upstreamContentType.includes('text/event-stream')
+          ? upstream.headers.get('content-type') || 'text/event-stream; charset=utf-8'
+          : 'text/event-stream; charset=utf-8',
+      );
+      responseHeaders.set('Cache-Control', 'no-cache, no-transform');
+      responseHeaders.set('Connection', 'keep-alive');
+      responseHeaders.set('X-Accel-Buffering', 'no');
+    } else if (isSensitiveProxyPath(pathSegments) || isSensitiveMeshPath) {
       Object.entries(NO_STORE_PROXY_HEADERS).forEach(([key, value]) => {
         responseHeaders.set(key, value);
       });
@@ -414,7 +461,7 @@ async function proxy(req: NextRequest, pathSegments: string[]): Promise<NextResp
     }
 
     // Stream the upstream body directly instead of buffering the full response.
-    // This reduces TTFB and memory pressure for large payloads (flights, ships).
+    // This reduces TTFB and preserves real-time SSE chunks without buffering.
     return new NextResponse(upstream.body, {
       status: upstream.status,
       headers: responseHeaders,
