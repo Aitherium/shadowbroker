@@ -25,10 +25,32 @@ export interface AitherMeshPanelProps {
   onStatusLoaded?: (status: AitherCommsStatus) => void;
 }
 
-function formatPeerSeen(lastSeen: string | null): string {
+function normalizeUnixSeconds(ts: number): number {
+  return ts > 1e11 ? ts / 1000 : ts;
+}
+
+export function formatPeerSeen(lastSeen: string | null): string {
   if (!lastSeen) return 'never';
-  const ts = Date.parse(lastSeen);
-  return Number.isFinite(ts) ? timeAgo(ts) : lastSeen;
+  const parsedMs = Date.parse(lastSeen);
+  if (!Number.isFinite(parsedMs)) return lastSeen;
+  const seconds = parsedMs / 1000;
+  if (Date.now() / 1000 - seconds < 1) return 'now';
+  return timeAgo(seconds);
+}
+
+function formatEnvelopeTime(env: AitherMeshEnvelope): string {
+  let seconds = NaN;
+  if (typeof env.ts === 'number' && Number.isFinite(env.ts) && env.ts > 0) {
+    seconds = normalizeUnixSeconds(env.ts);
+  } else if (env.created_at) {
+    const parsedMs = Date.parse(env.created_at);
+    if (Number.isFinite(parsedMs)) {
+      seconds = parsedMs / 1000;
+    }
+  }
+  if (!Number.isFinite(seconds)) return 'now';
+  if (Date.now() / 1000 - seconds < 1) return 'now';
+  return timeAgo(seconds);
 }
 
 function mergeEnvelopes(prev: AitherMeshEnvelope[], incoming: AitherMeshEnvelope[]): AitherMeshEnvelope[] {
@@ -340,7 +362,7 @@ export default function AitherMeshPanel({
                   )}
                 </div>
                 <span className="text-[10px] font-mono text-slate-500 shrink-0">
-                  {timeAgo(env.ts || Date.parse(env.created_at || ''))}
+                  {formatEnvelopeTime(env)}
                 </span>
               </div>
               <div className="text-[12px] font-sans text-slate-200 leading-relaxed whitespace-pre-wrap break-words">
