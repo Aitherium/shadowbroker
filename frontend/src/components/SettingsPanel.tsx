@@ -1,6 +1,8 @@
 'use client';
 
 import { API_BASE } from '@/lib/api';
+import { SourceBiasBadge } from '@/components/CoverageSpectrumBar';
+import type { SourceMeta } from '@/types/dashboard';
 import { operatorFetch } from '@/lib/operatorAccess';
 import { clearAdminSession, hasAdminSession, primeAdminSession } from '@/lib/adminSession';
 import { controlPlaneFetch, controlPlaneJson } from '@/lib/controlPlane';
@@ -115,6 +117,7 @@ interface FeedEntry {
   name: string;
   url: string;
   weight: number;
+  source_meta?: SourceMeta;
 }
 
 interface EnvMeta {
@@ -2565,16 +2568,44 @@ const SettingsPanel = React.memo(function SettingsPanel({
             {/* ==================== NEWS FEEDS TAB ==================== */}
             {activeTab === 'news-feeds' && (
               <>
-                {/* Info Banner */}
-                <div className="mx-4 mt-4 p-3 border border-orange-900/30 bg-orange-950/10">
+                {/* Info Banner + Configured Feed Balance */}
+                <div className="mx-4 mt-4 p-3 border border-orange-900/30 bg-orange-950/10 flex flex-col gap-2">
                   <div className="flex items-start gap-2">
                     <Rss size={12} className="text-orange-500 mt-0.5 flex-shrink-0" />
                     <p className="text-sm text-[var(--text-secondary)] font-mono leading-relaxed">
                       Configure RSS/Atom feeds for the Threat Intel news panel. Each feed is scored
-                      by keyword heuristics and weighted by the priority you set. Up to{' '}
-                      <span className="text-orange-400">{MAX_FEEDS}</span> sources.
+                      by keyword heuristics, bias/factuality ratings, and weighted by priority. Up
+                      to <span className="text-orange-400">{MAX_FEEDS}</span> sources.
                     </p>
                   </div>
+                  {(() => {
+                    const leftN = feeds.filter((f) => f.source_meta?.bias_bucket === 'left').length;
+                    const centerN = feeds.filter(
+                      (f) => f.source_meta?.bias_bucket === 'center'
+                    ).length;
+                    const rightN = feeds.filter(
+                      (f) => f.source_meta?.bias_bucket === 'right'
+                    ).length;
+                    const stateN = feeds.filter(
+                      (f) =>
+                        f.source_meta?.bias_bucket === 'state' || f.source_meta?.is_state_media
+                    ).length;
+                    const ratedN = leftN + centerN + rightN;
+                    if (ratedN === 0 && stateN === 0) return null;
+                    return (
+                      <div className="flex items-center justify-between text-[11px] font-mono pt-1.5 border-t border-orange-900/30">
+                        <span className="text-[var(--text-muted)] tracking-wider">
+                          ROSTER BALANCE
+                        </span>
+                        <span className="flex items-center gap-2">
+                          <span className="text-sky-400">L {leftN}</span>
+                          <span className="text-slate-300">C {centerN}</span>
+                          <span className="text-rose-400">R {rightN}</span>
+                          {stateN > 0 && <span className="text-amber-300">STATE {stateN}</span>}
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Feed List */}
@@ -2584,7 +2615,7 @@ const SettingsPanel = React.memo(function SettingsPanel({
                       key={idx}
                       className="border border-[var(--border-primary)]/60 p-3 hover:border-[var(--border-secondary)]/60 transition-colors group"
                     >
-                      {/* Row 1: Name + Weight + Delete */}
+                      {/* Row 1: Name + Bias Badge + Weight + Delete */}
                       <div className="flex items-center gap-2 mb-2">
                         <input
                           type="text"
@@ -2593,6 +2624,7 @@ const SettingsPanel = React.memo(function SettingsPanel({
                           className="flex-1 bg-transparent border-b border-[var(--border-primary)] text-xs font-mono text-[var(--text-primary)] outline-none focus:border-cyan-500/70 transition-colors px-1 py-0.5"
                           placeholder="Source name..."
                         />
+                        <SourceBiasBadge meta={feed.source_meta} />
                         {/* Weight selector */}
                         <div className="flex items-center gap-1">
                           {[1, 2, 3, 4, 5].map((w) => (

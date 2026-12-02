@@ -13,7 +13,10 @@ import { useDataKeys } from '@/hooks/useDataStore';
 import { API_BASE } from '@/lib/api';
 import { sameEntityId } from '@/components/map/featureIds';
 import DatalinkMessagesBlock from '@/components/DatalinkMessagesBlock';
-import CoverageSpectrumBar, { SourceBiasBadge } from '@/components/CoverageSpectrumBar';
+import CoverageSpectrumBar, {
+    PerspectiveSourceList,
+    SourceBiasBadge,
+} from '@/components/CoverageSpectrumBar';
 import { lookupShodanHost } from '@/lib/shodanClient';
 import type { ShodanHost } from '@/types/shodan';
 
@@ -359,14 +362,48 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
 
     const coverageCounts = useMemo(() => {
         let blindspot = 0;
+        let blindspotLeft = 0;
+        let blindspotRight = 0;
+        let blindspotState = 0;
         let multi = 0;
         let state = 0;
+        let leftTotal = 0;
+        let centerTotal = 0;
+        let rightTotal = 0;
+        let stateTotal = 0;
         for (const item of news) {
-            if (item?.coverage?.blindspot) blindspot += 1;
-            if ((item?.coverage?.source_count ?? item?.cluster_count ?? 1) > 1) multi += 1;
-            if ((item?.coverage?.state_media_count ?? 0) > 0) state += 1;
+            const cov = item?.coverage;
+            const bsType = cov?.blindspot?.type;
+            if (bsType) {
+                blindspot += 1;
+                if (bsType === 'left') blindspotLeft += 1;
+                else if (bsType === 'right') blindspotRight += 1;
+                else if (bsType === 'state_only') blindspotState += 1;
+            }
+            if ((cov?.source_count ?? item?.cluster_count ?? 1) > 1) multi += 1;
+            if ((cov?.state_media_count ?? 0) > 0) state += 1;
+            leftTotal += cov?.left_count ?? 0;
+            centerTotal += cov?.center_count ?? 0;
+            rightTotal += cov?.right_count ?? 0;
+            stateTotal += cov?.state_media_count ?? 0;
         }
-        return { blindspot, multi, state };
+        const ratedTotal = leftTotal + centerTotal + rightTotal;
+        const leftPct = ratedTotal > 0 ? Math.round((leftTotal * 100) / ratedTotal) : 0;
+        const rightPct = ratedTotal > 0 ? Math.round((rightTotal * 100) / ratedTotal) : 0;
+        const centerPct = ratedTotal > 0 ? Math.max(0, 100 - leftPct - rightPct) : 0;
+        return {
+            blindspot,
+            blindspotLeft,
+            blindspotRight,
+            blindspotState,
+            multi,
+            state,
+            leftPct,
+            centerPct,
+            rightPct,
+            ratedTotal,
+            stateTotal,
+        };
     }, [news]);
 
     const filteredNewsEntries = useMemo(() => {
@@ -1520,6 +1557,14 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                             </div>
                         )}
                         <CoverageSpectrumBar coverage={item.coverage} headline={item.title} />
+                        {item.articles && item.articles.length > 1 && (
+                            <div className="pt-2 border-t border-[var(--border-primary)]">
+                                <div className="text-[10px] text-[var(--text-muted)] tracking-widest mb-1.5">
+                                    COMPARE HEADLINES ({item.articles.length} SOURCES)
+                                </div>
+                                <PerspectiveSourceList articles={item.articles} compact />
+                            </div>
+                        )}
                         {item.link && (
                             <div className="flex justify-between items-center pb-2 mt-2">
                                 <span className="text-[var(--text-muted)] text-[10px]">REFERENCE</span>
@@ -1977,35 +2022,77 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                 )}
             </AnimatePresence>
 
-            {/* Media Spectrum & Blindspot Filter Bar */}
+            {/* Media Spectrum Balance & Blindspot Filter Bar */}
             {!isMinimized && news.length > 0 && (
-                <div className="px-3 pt-1.5 pb-0.5 flex items-center gap-1 flex-wrap font-mono">
-                    {([
-                        { id: 'all', label: `ALL (${news.length})` },
-                        { id: 'blindspot', label: `BLINDSPOTS (${coverageCounts.blindspot})` },
-                        { id: 'multi', label: `MULTI-SRC (${coverageCounts.multi})` },
-                        { id: 'state', label: `STATE (${coverageCounts.state})` },
-                    ] as const).map((tab) => {
-                        const active = coverageFilter === tab.id;
-                        return (
-                            <button
-                                key={tab.id}
-                                type="button"
-                                onClick={() => setCoverageFilter(tab.id)}
-                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded-sm border transition-colors cursor-pointer ${
-                                    active
-                                        ? tab.id === 'blindspot'
-                                            ? 'bg-sky-500/20 text-sky-300 border-sky-500/60'
-                                            : tab.id === 'state'
-                                              ? 'bg-amber-500/20 text-amber-300 border-amber-500/60'
-                                              : 'bg-cyan-500/20 text-cyan-300 border-cyan-500/60'
-                                        : 'bg-black/40 text-[var(--text-muted)] border-cyan-900/40 hover:text-cyan-300 hover:border-cyan-700/60'
-                                }`}
-                            >
-                                {tab.label}
-                            </button>
-                        );
-                    })}
+                <div className="px-3 pt-1.5 pb-0.5 flex flex-col gap-1 font-mono">
+                    {coverageCounts.ratedTotal > 0 && (
+                        <div className="flex flex-col gap-0.5 px-1.5 py-1 bg-black/45 border border-cyan-900/35 rounded-sm">
+                            <div className="flex items-center justify-between text-[9px] text-[var(--text-muted)]">
+                                <span className="tracking-wider font-bold text-cyan-400/90">FEED BALANCE</span>
+                                <span>
+                                    <span className="text-sky-400">L {coverageCounts.leftPct}%</span>
+                                    {' · '}
+                                    <span className="text-slate-300">C {coverageCounts.centerPct}%</span>
+                                    {' · '}
+                                    <span className="text-rose-400">R {coverageCounts.rightPct}%</span>
+                                    {coverageCounts.stateTotal > 0 && (
+                                        <span className="text-amber-300"> · ST {coverageCounts.stateTotal}</span>
+                                    )}
+                                </span>
+                            </div>
+                            <div className="w-full h-1 rounded-sm overflow-hidden flex bg-zinc-900">
+                                {coverageCounts.leftPct > 0 && (
+                                    <div className="bg-sky-500 h-full" style={{ width: `${coverageCounts.leftPct}%` }} />
+                                )}
+                                {coverageCounts.centerPct > 0 && (
+                                    <div className="bg-slate-400 h-full" style={{ width: `${coverageCounts.centerPct}%` }} />
+                                )}
+                                {coverageCounts.rightPct > 0 && (
+                                    <div className="bg-rose-500 h-full" style={{ width: `${coverageCounts.rightPct}%` }} />
+                                )}
+                            </div>
+                            {coverageCounts.blindspot > 0 && (
+                                <div className="flex items-center justify-between text-[9px] text-[var(--text-muted)]">
+                                    <span>BLINDSPOTS</span>
+                                    <span>
+                                        <span className="text-rose-300">L-BLIND {coverageCounts.blindspotLeft}</span>
+                                        {' · '}
+                                        <span className="text-sky-300">R-BLIND {coverageCounts.blindspotRight}</span>
+                                        {' · '}
+                                        <span className="text-amber-300">STATE-ONLY {coverageCounts.blindspotState}</span>
+                                    </span>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                    <div className="flex items-center gap-1 flex-wrap">
+                        {([
+                            { id: 'all', label: `ALL (${news.length})` },
+                            { id: 'blindspot', label: `BLINDSPOTS (${coverageCounts.blindspot})` },
+                            { id: 'multi', label: `MULTI-SRC (${coverageCounts.multi})` },
+                            { id: 'state', label: `STATE (${coverageCounts.state})` },
+                        ] as const).map((tab) => {
+                            const active = coverageFilter === tab.id;
+                            return (
+                                <button
+                                    key={tab.id}
+                                    type="button"
+                                    onClick={() => setCoverageFilter(tab.id)}
+                                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded-sm border transition-colors cursor-pointer ${
+                                        active
+                                            ? tab.id === 'blindspot'
+                                                ? 'bg-sky-500/20 text-sky-300 border-sky-500/60'
+                                                : tab.id === 'state'
+                                                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/60'
+                                                  : 'bg-cyan-500/20 text-cyan-300 border-cyan-500/60'
+                                            : 'bg-black/40 text-[var(--text-muted)] border-cyan-900/40 hover:text-cyan-300 hover:border-cyan-700/60'
+                                    }`}
+                                >
+                                    {tab.label}
+                                </button>
+                            );
+                        })}
+                    </div>
                 </div>
             )}
 
@@ -2131,27 +2218,9 @@ function NewsFeedInner({ selectedEntity, regionDossier, regionDossierLoading, gt
                                                 initial={{ height: 0, opacity: 0 }}
                                                 animate={{ height: "auto", opacity: 1 }}
                                                 exit={{ height: 0, opacity: 0 }}
-                                                className="mt-2 pt-2 border-t border-cyan-500/20 flex flex-col gap-2 overflow-hidden"
+                                                className="mt-2 pt-2 border-t border-cyan-500/20 overflow-hidden"
                                             >
-                                                {item.articles.slice(1).map((subItem: any, subIdx: number) => (
-                                                    <div key={subIdx} className="flex flex-col gap-0.5 pl-2 border-l border-cyan-500/20">
-                                                        <div className="flex items-center justify-between text-[11px] uppercase font-bold gap-1">
-                                                            <span className="text-white flex items-center gap-1.5 min-w-0 truncate">
-                                                                <span className="truncate">&gt;_ {subItem.source}</span>
-                                                                <SourceBiasBadge meta={subItem.source_meta} />
-                                                            </span>
-                                                            <span className={`shrink-0 ${
-                                                                subItem.risk_score >= 9 ? 'text-red-400' :
-                                                                    subItem.risk_score >= 7 ? 'text-orange-400' :
-                                                                        subItem.risk_score >= 4 ? 'text-yellow-500' :
-                                                                            'text-green-400'
-                                                            }`}>LVL: {subItem.risk_score}/10</span>
-                                                        </div>
-                                                        <a href={subItem.link} target="_blank" rel="noreferrer" className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors leading-tight">
-                                                            {subItem.title}
-                                                        </a>
-                                                    </div>
-                                                ))}
+                                                <PerspectiveSourceList articles={item.articles} compact />
                                             </motion.div>
                                         )}
                                     </AnimatePresence>

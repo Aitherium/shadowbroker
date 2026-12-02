@@ -617,11 +617,12 @@ export interface CorrelationAlert {
 export interface SourceMeta {
   canonical_name: string;
   bias: 'left' | 'lean_left' | 'center' | 'lean_right' | 'right' | 'unrated' | string;
-  bias_bucket: 'left' | 'center' | 'right' | 'unrated' | string;
+  bias_bucket: 'left' | 'center' | 'right' | 'state' | 'unrated' | string;
   factuality: 'very_high' | 'high' | 'mostly_factual' | 'mixed' | 'low' | 'unrated' | string;
   alignment: string;
   alignment_label: string;
   ownership?: string;
+  ownership_category?: 'public' | 'corporate' | 'nonprofit' | 'independent' | 'state' | string;
   is_state_media?: boolean;
 }
 
@@ -629,6 +630,16 @@ export interface BlindspotInfo {
   type: 'left' | 'right' | 'state_only' | string;
   label: string;
   reason: string;
+}
+
+export interface FramingDiff {
+  side_a: string;
+  side_b: string;
+  side_a_terms: string[];
+  side_b_terms: string[];
+  side_a_sentiment: number;
+  side_b_sentiment: number;
+  summary: string;
 }
 
 export interface NewsCoverage {
@@ -640,17 +651,32 @@ export interface NewsCoverage {
   left_pct: number;
   center_pct: number;
   right_pct: number;
+  bias_detail?: {
+    left: number;
+    lean_left: number;
+    center: number;
+    lean_right: number;
+    right: number;
+  };
   factuality_summary: string;
+  factuality_counts?: {
+    high: number;
+    mixed: number;
+    low: number;
+  };
+  ownership_counts?: Record<string, number>;
   alignment_counts: Record<string, number>;
   state_media_count: number;
   state_media_pct: number;
   uncorroborated?: boolean;
   blindspot: BlindspotInfo | null;
+  framing_diff?: FramingDiff | null;
   ground_news_url: string;
 }
 
 export interface NewsSubArticle {
   title: string;
+  summary?: string;
   link: string;
   published?: string;
   source: string;

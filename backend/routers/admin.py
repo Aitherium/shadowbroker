@@ -117,7 +117,8 @@ async def api_get_news_feeds(request: Request):
     can no longer enumerate operator source URLs.
     """
     from services.news_feed_config import get_feeds
-    return get_feeds()
+    from services.source_bias import annotate_feeds
+    return annotate_feeds(get_feeds())
 
 
 @router.put("/api/settings/news-feeds", dependencies=[Depends(require_admin)])
@@ -140,9 +141,10 @@ async def api_save_news_feeds(request: Request):
 @limiter.limit("10/minute")
 async def api_reset_news_feeds(request: Request):
     from services.news_feed_config import get_feeds, reset_feeds
+    from services.source_bias import annotate_feeds
     ok = reset_feeds()
     if ok:
-        return {"status": "reset", "feeds": get_feeds()}
+        return {"status": "reset", "feeds": annotate_feeds(get_feeds())}
     return {"status": "error", "message": "Failed to reset feeds"}
 
 

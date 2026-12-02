@@ -9225,7 +9225,9 @@ from services.news_feed_config import get_feeds, save_feeds, reset_feeds
 async def api_get_news_feeds(request: Request):
     """Issue #252 (tg12): gated on local-operator. See the canonical
     handler in backend/routers/admin.py for the full rationale."""
-    return get_feeds()
+    from services.source_bias import annotate_feeds
+
+    return annotate_feeds(get_feeds())
 
 
 @app.put("/api/settings/news-feeds", dependencies=[Depends(require_admin)])
