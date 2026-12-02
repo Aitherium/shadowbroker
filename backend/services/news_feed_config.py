@@ -50,6 +50,14 @@ DEFAULT_FEEDS = [
     {"name": "PBS NewsHour", "url": "https://www.pbs.org/newshour/feeds/rss/world", "weight": 4},
     {"name": "France 24", "url": "https://www.france24.com/en/rss", "weight": 4},
     {"name": "DW", "url": "https://rss.dw.com/xml/rss-en-world", "weight": 4},
+    {"name": "WSJ World", "url": "https://feeds.content.dowjones.io/public/rss/RSSWorldNews", "weight": 4},
+    {"name": "Fox News World", "url": "https://moxie.foxnews.com/google-publisher/world.xml", "weight": 3},
+    {"name": "New York Post", "url": "https://nypost.com/world-news/feed/", "weight": 2},
+    {"name": "Washington Times", "url": "https://www.washingtontimes.com/rss/headlines/news/world/", "weight": 2},
+    {"name": "National Review", "url": "https://www.nationalreview.com/feed/", "weight": 3},
+    {"name": "The Economist", "url": "https://www.economist.com/international/rss.xml", "weight": 4},
+    {"name": "Jerusalem Post", "url": "https://www.jpost.com/rss/rssfeedsfrontpage.aspx", "weight": 3},
+    {"name": "The Hindu", "url": "https://www.thehindu.com/news/international/feeder/default.rss", "weight": 3},
 ]
 
 

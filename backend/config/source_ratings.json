@@ -1,0 +1,415 @@
+{
+  "_meta": {
+    "description": "Media bias, factuality, ownership, and geopolitical alignment registry for ShadowBroker native multi-perspective coverage analysis.",
+    "methodology": "Composite reference derived from public Media Bias/Fact Check (MBFC) and AllSides classifications, augmented with OSINT geopolitical alignment tags.",
+    "bias_values": ["left", "lean_left", "center", "lean_right", "right"],
+    "factuality_values": ["very_high", "high", "mostly_factual", "mixed", "low"],
+    "alignment_values": [
+      "western",
+      "indo_pacific",
+      "mena",
+      "south_asia",
+      "latam",
+      "defense_osint",
+      "state_ru",
+      "state_prc",
+      "state_ir",
+      "hazard_official",
+      "independent"
+    ]
+  },
+  "sources": {
+    "NPR": {
+      "bias": "lean_left",
+      "factuality": "high",
+      "alignment": "western",
+      "ownership": "Public (US)",
+      "domains": ["npr.org", "feeds.npr.org"]
+    },
+    "BBC": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "western",
+      "ownership": "Public (UK)",
+      "domains": ["bbc.co.uk", "bbc.com", "feeds.bbci.co.uk"]
+    },
+    "AlJazeera": {
+      "bias": "lean_left",
+      "factuality": "mostly_factual",
+      "alignment": "mena",
+      "ownership": "State-Funded (Qatar)",
+      "domains": ["aljazeera.com", "aljazeera.net"]
+    },
+    "NYT": {
+      "bias": "lean_left",
+      "factuality": "high",
+      "alignment": "western",
+      "ownership": "Public Corp (NYT Co)",
+      "domains": ["nytimes.com", "rss.nytimes.com"]
+    },
+    "GDACS": {
+      "bias": "center",
+      "factuality": "very_high",
+      "alignment": "hazard_official",
+      "ownership": "UN / EU Joint Alert",
+      "domains": ["gdacs.org"]
+    },
+    "The War Zone": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "defense_osint",
+      "ownership": "Independent Defense Media",
+      "domains": ["twz.com", "thedrive.com"]
+    },
+    "Bellingcat": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "defense_osint",
+      "ownership": "Nonprofit OSINT Collective",
+      "domains": ["bellingcat.com"]
+    },
+    "Guardian": {
+      "bias": "left",
+      "factuality": "mostly_factual",
+      "alignment": "western",
+      "ownership": "Scott Trust (UK)",
+      "domains": ["theguardian.com", "guardian.co.uk"]
+    },
+    "TASS": {
+      "bias": "right",
+      "factuality": "low",
+      "alignment": "state_ru",
+      "ownership": "State (Russian Federation)",
+      "domains": ["tass.com", "tass.ru"]
+    },
+    "Xinhua": {
+      "bias": "left",
+      "factuality": "low",
+      "alignment": "state_prc",
+      "ownership": "State (PRC)",
+      "domains": ["news.cn", "xinhuanet.com", "english.news.cn"]
+    },
+    "CNA": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "indo_pacific",
+      "ownership": "Public (Singapore / Mediacorp)",
+      "domains": ["channelnewsasia.com"]
+    },
+    "Mercopress": {
+      "bias": "center",
+      "factuality": "mostly_factual",
+      "alignment": "latam",
+      "ownership": "Independent (Uruguay)",
+      "domains": ["mercopress.com", "en.mercopress.com"]
+    },
+    "SCMP": {
+      "bias": "center",
+      "factuality": "mostly_factual",
+      "alignment": "indo_pacific",
+      "ownership": "Alibaba Group (Hong Kong)",
+      "domains": ["scmp.com"]
+    },
+    "The Diplomat": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "indo_pacific",
+      "ownership": "Independent (US/APAC)",
+      "domains": ["thediplomat.com"]
+    },
+    "Yonhap": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "indo_pacific",
+      "ownership": "Public Wire (South Korea)",
+      "domains": ["yna.co.kr", "en.yna.co.kr"]
+    },
+    "Asia Times": {
+      "bias": "center",
+      "factuality": "mostly_factual",
+      "alignment": "indo_pacific",
+      "ownership": "Independent (Hong Kong)",
+      "domains": ["asiatimes.com"]
+    },
+    "Defense News": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "defense_osint",
+      "ownership": "Sightline Media (US)",
+      "domains": ["defensenews.com"]
+    },
+    "Japan Times": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "indo_pacific",
+      "ownership": "News2u Holdings (Japan)",
+      "domains": ["japantimes.co.jp"]
+    },
+    "CSM": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "western",
+      "ownership": "Nonprofit (CSPS)",
+      "domains": ["csmonitor.com"]
+    },
+    "PBS NewsHour": {
+      "bias": "lean_left",
+      "factuality": "high",
+      "alignment": "western",
+      "ownership": "Public (US)",
+      "domains": ["pbs.org"]
+    },
+    "France 24": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "western",
+      "ownership": "Public (France)",
+      "domains": ["france24.com"]
+    },
+    "DW": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "western",
+      "ownership": "Public (Germany)",
+      "domains": ["dw.com", "rss.dw.com"]
+    },
+    "WSJ World": {
+      "bias": "lean_right",
+      "factuality": "high",
+      "alignment": "western",
+      "ownership": "News Corp (US)",
+      "domains": ["wsj.com", "feeds.content.dowjones.io"]
+    },
+    "Fox News World": {
+      "bias": "right",
+      "factuality": "mixed",
+      "alignment": "western",
+      "ownership": "Fox Corp (US)",
+      "domains": ["foxnews.com", "moxie.foxnews.com"]
+    },
+    "New York Post": {
+      "bias": "right",
+      "factuality": "mixed",
+      "alignment": "western",
+      "ownership": "News Corp (US)",
+      "domains": ["nypost.com"]
+    },
+    "Washington Times": {
+      "bias": "lean_right",
+      "factuality": "mixed",
+      "alignment": "western",
+      "ownership": "Operations Holdings (US)",
+      "domains": ["washingtontimes.com"]
+    },
+    "National Review": {
+      "bias": "right",
+      "factuality": "mostly_factual",
+      "alignment": "western",
+      "ownership": "National Review Inc (US)",
+      "domains": ["nationalreview.com"]
+    },
+    "The Economist": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "western",
+      "ownership": "Economist Group (UK)",
+      "domains": ["economist.com"]
+    },
+    "Jerusalem Post": {
+      "bias": "lean_right",
+      "factuality": "mostly_factual",
+      "alignment": "mena",
+      "ownership": "Eli Azur / JPost Group (IL)",
+      "domains": ["jpost.com"]
+    },
+    "The Hindu": {
+      "bias": "lean_left",
+      "factuality": "high",
+      "alignment": "south_asia",
+      "ownership": "The Hindu Group (India)",
+      "domains": ["thehindu.com"]
+    },
+    "Reuters": {
+      "bias": "center",
+      "factuality": "very_high",
+      "alignment": "western",
+      "ownership": "Thomson Reuters",
+      "domains": ["reuters.com", "reutersagency.com"]
+    },
+    "AP News": {
+      "bias": "center",
+      "factuality": "very_high",
+      "alignment": "western",
+      "ownership": "Nonprofit Wire Cooperative",
+      "domains": ["apnews.com", "ap.org"]
+    },
+    "AFP": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "western",
+      "ownership": "Public Wire (France)",
+      "domains": ["afp.com"]
+    },
+    "Bloomberg": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "western",
+      "ownership": "Bloomberg LP (US)",
+      "domains": ["bloomberg.com"]
+    },
+    "Financial Times": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "western",
+      "ownership": "Nikkei Inc (UK/JP)",
+      "domains": ["ft.com"]
+    },
+    "Washington Post": {
+      "bias": "lean_left",
+      "factuality": "mostly_factual",
+      "alignment": "western",
+      "ownership": "Nash Holdings (US)",
+      "domains": ["washingtonpost.com"]
+    },
+    "CNN": {
+      "bias": "lean_left",
+      "factuality": "mostly_factual",
+      "alignment": "western",
+      "ownership": "Warner Bros. Discovery",
+      "domains": ["cnn.com"]
+    },
+    "Politico": {
+      "bias": "lean_left",
+      "factuality": "high",
+      "alignment": "western",
+      "ownership": "Axel Springer",
+      "domains": ["politico.com", "politico.eu", "rss.politico.com"]
+    },
+    "The Hill": {
+      "bias": "center",
+      "factuality": "mostly_factual",
+      "alignment": "western",
+      "ownership": "Nexstar Media",
+      "domains": ["thehill.com"]
+    },
+    "Telegraph": {
+      "bias": "lean_right",
+      "factuality": "mostly_factual",
+      "alignment": "western",
+      "ownership": "Telegraph Media Group (UK)",
+      "domains": ["telegraph.co.uk"]
+    },
+    "Times of Israel": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "mena",
+      "ownership": "Independent (Israel)",
+      "domains": ["timesofisrael.com"]
+    },
+    "Haaretz": {
+      "bias": "left",
+      "factuality": "mostly_factual",
+      "alignment": "mena",
+      "ownership": "Schocken Family (Israel)",
+      "domains": ["haaretz.com"]
+    },
+    "Kyiv Independent": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "western",
+      "ownership": "Independent (Ukraine)",
+      "domains": ["kyivindependent.com"]
+    },
+    "Breitbart": {
+      "bias": "right",
+      "factuality": "mixed",
+      "alignment": "western",
+      "ownership": "Breitbart News Network",
+      "domains": ["breitbart.com"]
+    },
+    "Washington Examiner": {
+      "bias": "lean_right",
+      "factuality": "mostly_factual",
+      "alignment": "western",
+      "ownership": "Clarity Media Group",
+      "domains": ["washingtonexaminer.com"]
+    },
+    "Free Beacon": {
+      "bias": "right",
+      "factuality": "mostly_factual",
+      "alignment": "western",
+      "ownership": "Center for American Freedom",
+      "domains": ["freebeacon.com"]
+    },
+    "RT": {
+      "bias": "right",
+      "factuality": "low",
+      "alignment": "state_ru",
+      "ownership": "State (Russian Federation)",
+      "domains": ["rt.com"]
+    },
+    "Sputnik": {
+      "bias": "right",
+      "factuality": "low",
+      "alignment": "state_ru",
+      "ownership": "State (Russian Federation)",
+      "domains": ["sputnikglobe.com", "sputniknews.com"]
+    },
+    "Global Times": {
+      "bias": "left",
+      "factuality": "low",
+      "alignment": "state_prc",
+      "ownership": "State (PRC / People's Daily)",
+      "domains": ["globaltimes.cn"]
+    },
+    "CGTN": {
+      "bias": "left",
+      "factuality": "low",
+      "alignment": "state_prc",
+      "ownership": "State (PRC / CMG)",
+      "domains": ["cgtn.com"]
+    },
+    "Press TV": {
+      "bias": "right",
+      "factuality": "low",
+      "alignment": "state_ir",
+      "ownership": "State (Iran / IRIB)",
+      "domains": ["presstv.ir"]
+    },
+    "IRNA": {
+      "bias": "right",
+      "factuality": "low",
+      "alignment": "state_ir",
+      "ownership": "State (Iran)",
+      "domains": ["irna.ir", "en.irna.ir"]
+    },
+    "Breaking Defense": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "defense_osint",
+      "ownership": "Breaking Media (US)",
+      "domains": ["breakingdefense.com"]
+    },
+    "Janes": {
+      "bias": "center",
+      "factuality": "very_high",
+      "alignment": "defense_osint",
+      "ownership": "Janes Group (UK)",
+      "domains": ["janes.com"]
+    },
+    "Naval News": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "defense_osint",
+      "ownership": "Independent Defense Media",
+      "domains": ["navalnews.com"]
+    },
+    "USNI News": {
+      "bias": "center",
+      "factuality": "high",
+      "alignment": "defense_osint",
+      "ownership": "US Naval Institute",
+      "domains": ["news.usni.org"]
+    }
+  }
+}
