@@ -50,12 +50,23 @@ function mergeMessages(prev: AitherRelayMessage[], incoming: AitherRelayMessage[
   return Array.from(byId.values()).sort((a, b) => (a.ts || 0) - (b.ts || 0));
 }
 
+function normalizeUnixSeconds(ts: number): number {
+  return ts > 1e11 ? ts / 1000 : ts;
+}
+
 function formatMessageTime(msg: AitherRelayMessage): string {
-  if (typeof msg.ts === 'number' && msg.ts > 0) {
-    return timeAgo(msg.ts);
+  let seconds = NaN;
+  if (typeof msg.ts === 'number' && Number.isFinite(msg.ts) && msg.ts > 0) {
+    seconds = normalizeUnixSeconds(msg.ts);
+  } else if (msg.created_at) {
+    const parsedMs = Date.parse(msg.created_at);
+    if (Number.isFinite(parsedMs)) {
+      seconds = parsedMs / 1000;
+    }
   }
-  const parsed = Date.parse(msg.created_at || '');
-  return Number.isFinite(parsed) ? timeAgo(parsed) : 'now';
+  if (!Number.isFinite(seconds)) return 'now';
+  if (Date.now() / 1000 - seconds < 1) return 'now';
+  return timeAgo(seconds);
 }
 
 export default function AitherRelayPanel({

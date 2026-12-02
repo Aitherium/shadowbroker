@@ -658,75 +658,95 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
         {/* EXPANDED BODY */}
         {bodyExpanded && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            {/* 5-LANE TRUST-TIERED TAB BAR */}
-            <div className="flex items-stretch bg-[#0C0E13] border-b border-white/[0.08] overflow-x-auto styled-scrollbar shrink-0">
-              {[
-                {
-                  key: 'relay' as CommsTab,
-                  label: 'AITHER RELAY',
-                  icon: <ShieldCheck size={10} />,
-                  accent: 'text-emerald-300 border-emerald-400 bg-emerald-500/10',
-                  badge: 0,
-                },
-                {
-                  key: 'aithermesh' as CommsTab,
-                  label: 'AITHERMESH',
-                  icon: <Network size={10} />,
-                  accent: 'text-cyan-300 border-cyan-400 bg-cyan-500/10',
-                  badge: 0,
-                },
-                {
-                  key: 'dms' as CommsTab,
-                  label: 'SHELL',
-                  icon: <SquareTerminal size={10} />,
-                  accent: 'text-cyan-300 border-cyan-400 bg-cyan-500/10',
-                  badge: embedded ? totalDmNotify : 0,
-                },
-                {
-                  key: 'infonet' as CommsTab,
-                  label: 'INFONET',
-                  icon: <Shield size={10} />,
-                  accent: 'text-amber-300 border-amber-400 bg-amber-500/10',
-                  badge: 0,
-                },
-                {
-                  key: 'meshtastic' as CommsTab,
-                  label: 'MESHTASTIC',
-                  icon: <Radio size={10} />,
-                  accent: 'text-amber-300 border-amber-400 bg-amber-500/10',
-                  badge: 0,
-                },
-              ].map((tab) => (
+            {/* 5-LANE TRUST-TIERED TAB BAR (2 clean rows, zero clipping at 320–380px) */}
+            <div className="bg-[#0C0E13] border-b border-white/[0.08] shrink-0" role="tablist">
+              <div className="grid grid-cols-3 border-b border-white/[0.06]">
+                {[
+                  {
+                    key: 'relay' as CommsTab,
+                    label: 'AITHER RELAY',
+                    icon: <ShieldCheck size={10} className="shrink-0" />,
+                    accent: 'text-emerald-300 border-emerald-400 bg-emerald-500/10',
+                    badge: 0,
+                  },
+                  {
+                    key: 'aithermesh' as CommsTab,
+                    label: 'AITHERMESH',
+                    icon: <Network size={10} className="shrink-0" />,
+                    accent: 'text-cyan-300 border-cyan-400 bg-cyan-500/10',
+                    badge: 0,
+                  },
+                  {
+                    key: 'dms' as CommsTab,
+                    label: 'SHELL',
+                    icon: <SquareTerminal size={10} className="shrink-0" />,
+                    accent: 'text-cyan-300 border-cyan-400 bg-cyan-500/10',
+                    badge: embedded ? totalDmNotify : 0,
+                  },
+                ].map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveTab === tab.key}
+                    onClick={() => selectTab(tab.key)}
+                    className={`flex items-center justify-center gap-1 px-1.5 py-1.5 text-[10px] font-mono tracking-wide whitespace-nowrap border-b-2 transition-colors ${
+                      effectiveTab === tab.key
+                        ? `${tab.accent} font-bold`
+                        : 'text-slate-400 hover:text-slate-200 border-transparent'
+                    }`}
+                  >
+                    {tab.icon}
+                    {tab.label}
+                    {tab.badge > 0 && (
+                      <span className="ml-0.5 w-1.5 h-1.5 rounded-full bg-cyan-400 animate-[blink_1s_step-end_infinite]" />
+                    )}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-stretch">
+                {[
+                  {
+                    key: 'infonet' as CommsTab,
+                    label: 'INFONET',
+                    icon: <Shield size={10} className="shrink-0" />,
+                    accent: 'text-amber-300 border-amber-400 bg-amber-500/10',
+                  },
+                  {
+                    key: 'meshtastic' as CommsTab,
+                    label: 'MESHTASTIC',
+                    icon: <Radio size={10} className="shrink-0" />,
+                    accent: 'text-amber-300 border-amber-400 bg-amber-500/10',
+                  },
+                ].map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveTab === tab.key}
+                    onClick={() => selectTab(tab.key)}
+                    className={`flex-1 flex items-center justify-center gap-1 px-2 py-1.5 text-[10px] font-mono tracking-wide whitespace-nowrap border-b-2 transition-colors ${
+                      effectiveTab === tab.key
+                        ? `${tab.accent} font-bold`
+                        : 'text-slate-400 hover:text-slate-200 border-transparent'
+                    }`}
+                  >
+                    {tab.icon}
+                    {tab.label}
+                  </button>
+                ))}
                 <button
-                  key={tab.key}
                   type="button"
-                  role="tab"
-                  aria-selected={effectiveTab === tab.key}
-                  onClick={() => selectTab(tab.key)}
-                  className={`flex-1 flex items-center justify-center gap-1 px-2 py-2 text-[10px] font-mono tracking-wider whitespace-nowrap border-b-2 transition-colors ${
-                    effectiveTab === tab.key
-                      ? `${tab.accent} font-bold`
-                      : 'text-slate-400 hover:text-slate-200 border-transparent'
-                  }`}
+                  onClick={() => {
+                    setIdentityWizardStatus(null);
+                    setIdentityWizardOpen(true);
+                  }}
+                  className="px-2.5 flex items-center justify-center border-l border-white/[0.06] border-b-2 border-b-transparent text-slate-500 hover:text-cyan-300 hover:bg-white/[0.03] transition-colors shrink-0"
+                  title="Identity and OPSEC setup"
                 >
-                  {tab.icon}
-                  {tab.label}
-                  {tab.badge > 0 && (
-                    <span className="ml-0.5 w-1.5 h-1.5 rounded-full bg-cyan-400 animate-[blink_1s_step-end_infinite]" />
-                  )}
+                  <UserPlus size={11} />
                 </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => {
-                  setIdentityWizardStatus(null);
-                  setIdentityWizardOpen(true);
-                }}
-                className="px-2.5 flex items-center justify-center border-b-2 border-transparent text-slate-500 hover:text-cyan-300 hover:bg-white/[0.03] transition-colors shrink-0"
-                title="Identity and OPSEC setup"
-              >
-                <UserPlus size={11} />
-              </button>
+              </div>
             </div>
 
             {effectiveTab === 'meshtastic' && privacyProfile === 'high' && !wormholeEnabled && (

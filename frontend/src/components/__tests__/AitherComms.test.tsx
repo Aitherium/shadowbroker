@@ -10,7 +10,7 @@ import {
 } from '@/lib/aitherOperatorAuth';
 import { GET as proxyGet, POST as proxyPost } from '@/app/api/[...path]/route';
 import AitherRelayPanel from '@/components/MeshChat/AitherRelayPanel';
-import AitherMeshPanel from '@/components/MeshChat/AitherMeshPanel';
+import AitherMeshPanel, { formatPeerSeen } from '@/components/MeshChat/AitherMeshPanel';
 import InfonetTerminalPanel from '@/components/MeshChat/InfonetTerminalPanel';
 import MeshChat from '@/components/MeshChat';
 import type { AitherCommsStatus } from '@/components/MeshChat/types';
@@ -565,6 +565,17 @@ describe('AitherMeshPanel', () => {
 
     await waitFor(() => expect(screen.getByText('AWSEAL')).toBeTruthy());
     expect(screen.getByText('Sync inference weights')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/-\d+s/);
+  });
+
+  it('formatPeerSeen converts ISO-8601 last_seen to Unix seconds and never emits negative durations', () => {
+    expect(formatPeerSeen(null)).toBe('never');
+    const twoMinutesAgoIso = new Date(Date.now() - 125_000).toISOString();
+    expect(formatPeerSeen(twoMinutesAgoIso)).toBe('2m');
+    const slightlyInFutureIso = new Date(Date.now() + 30_000).toISOString();
+    expect(formatPeerSeen(slightlyInFutureIso)).toBe('now');
+    const fiveSecondsAgoIso = new Date(Date.now() - 5_000).toISOString();
+    expect(formatPeerSeen(fiveSecondsAgoIso)).toMatch(/^[456]s$/);
   });
 });
 
