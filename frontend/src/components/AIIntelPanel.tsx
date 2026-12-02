@@ -45,6 +45,8 @@ interface AIIntelPanelProps {
   onMinimizedChange?: (minimized: boolean) => void;
   pinPlacementMode?: boolean;
   onPinPlacementModeChange?: (active: boolean) => void;
+  /** Rendered inside a FloatingPanel: hide the redundant internal accordion header. */
+  embedded?: boolean;
 }
 
 /* ─── Agent Identity (Ed25519 keypair — future MLS upgrade) ───────── */
@@ -1184,6 +1186,7 @@ export default function AIIntelPanel({
   onMinimizedChange,
   pinPlacementMode,
   onPinPlacementModeChange,
+  embedded = false,
 }: AIIntelPanelProps) {
   const { t } = useTranslation();
   const [internalMinimized, setInternalMinimized] = useState(true);
@@ -1430,48 +1433,74 @@ export default function AIIntelPanel({
   };
 
   // ── Render ───────────────────────────────────────────────────────
+  const bodyOpen = embedded || !isMinimized;
+
   return (
-    <div className="flex flex-col select-none">
+    <div className={`flex flex-col select-none ${embedded ? 'flex-1 min-h-0 bg-[#07080B]/95' : ''}`}>
       {/* Header */}
-      <div
-        onClick={() => setIsMinimized(!isMinimized)}
-        className="flex items-center justify-between px-3 py-2.5 cursor-pointer hover:bg-violet-950/40 transition-colors border-b border-violet-500/30 bg-violet-950/20"
-      >
-        <div className="flex items-center gap-2">
-          <Brain size={16} className="text-violet-400" />
-          <span className="text-[12px] text-violet-400 font-mono tracking-widest font-bold">
-            {t('ai.title').toUpperCase()}
-          </span>
-          {totalPins > 0 && (
-            <span className="text-[11px] font-mono px-1.5 py-0.5 bg-violet-500/20 border border-violet-500/40 text-violet-300">
-              {totalPins}
+      {!embedded && (
+        <div
+          onClick={() => setIsMinimized(!isMinimized)}
+          className="flex items-center justify-between px-3 py-2.5 cursor-pointer hover:bg-violet-950/40 transition-colors border-b border-violet-500/30 bg-violet-950/20"
+        >
+          <div className="flex items-center gap-2">
+            <Brain size={16} className="text-violet-400" />
+            <span className="text-[12px] text-violet-400 font-mono tracking-widest font-bold">
+              {t('ai.title').toUpperCase()}
             </span>
-          )}
-          {error && (
-            <span className="text-[11px] font-mono px-1.5 py-0.5 bg-red-500/20 text-red-400">
-              OFFLINE
-            </span>
-          )}
+            {totalPins > 0 && (
+              <span className="text-[11px] font-mono px-1.5 py-0.5 bg-violet-500/20 border border-violet-500/40 text-violet-300">
+                {totalPins}
+              </span>
+            )}
+            {error && (
+              <span className="text-[11px] font-mono px-1.5 py-0.5 bg-red-500/20 text-red-400">
+                OFFLINE
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {isMinimized ? (
+              <Plus size={16} className="text-violet-400" />
+            ) : (
+              <Minus size={16} className="text-violet-400" />
+            )}
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          {isMinimized ? (
-            <Plus size={16} className="text-violet-400" />
-          ) : (
-            <Minus size={16} className="text-violet-400" />
-          )}
-        </div>
-      </div>
+      )}
 
       <AnimatePresence>
-        {!isMinimized && (
+        {bodyOpen && (
           <motion.div
-            initial={{ height: 0, opacity: 0 }}
+            initial={embedded ? false : { height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
             transition={{ duration: 0.2 }}
-            className="overflow-hidden border-x border-b border-violet-500/20 bg-[var(--bg-elevated)]"
+            className={
+              embedded
+                ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
+                : 'overflow-hidden border-x border-b border-violet-500/20 bg-[var(--bg-elevated)]'
+            }
           >
-            <div className="p-3 space-y-3 max-h-[60vh] overflow-y-auto styled-scrollbar">
+            <div
+              className={`p-3 space-y-3 overflow-y-auto styled-scrollbar ${
+                embedded ? 'flex-1 min-h-0' : 'max-h-[60vh]'
+              }`}
+            >
+              {embedded && (totalPins > 0 || error) && (
+                <div className="flex items-center gap-2 pb-1.5 border-b border-white/[0.06]">
+                  {totalPins > 0 && (
+                    <span className="text-[10px] font-mono px-1.5 py-0.5 bg-violet-500/20 border border-violet-500/40 text-violet-300">
+                      {totalPins} PIN{totalPins === 1 ? '' : 'S'}
+                    </span>
+                  )}
+                  {error && (
+                    <span className="text-[10px] font-mono px-1.5 py-0.5 bg-red-500/20 text-red-400">
+                      OFFLINE
+                    </span>
+                  )}
+                </div>
+              )}
 
               {/* ── Connect AI Agent Button ──────────────────────── */}
               <button

@@ -524,10 +524,13 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
     handleInfonetTeardown();
   }, [activeTab, expanded, handleInfonetTeardown]);
 
+  const embedded = Boolean(props.embedded);
+  const bodyExpanded = embedded || expanded;
+
   return (
     <div
       onClick={handlePanelClick}
-      className={`pointer-events-auto flex flex-col ${expanded ? 'flex-1 min-h-[300px]' : 'flex-shrink-0'}`}
+      className={`pointer-events-auto flex flex-col ${bodyExpanded ? 'flex-1 min-h-[300px]' : 'flex-shrink-0'}`}
     >
       {panelFlyout && panelDockHeight > 0 && (
         <div aria-hidden className="pointer-events-none shrink-0" style={{ height: panelDockHeight }} />
@@ -536,14 +539,19 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
       {/* Single unified box — matches Data Layers panel skin */}
       <div
         ref={panelBoxRef}
-        className={`bg-[#0a0a0a]/90 backdrop-blur-sm border border-cyan-900/40 flex flex-col relative overflow-hidden ${
-          panelFlyout ? 'z-[210] shadow-[0_0_28px_rgba(8,145,178,0.14)]' : ''
+        className={`${
+          embedded && !panelFlyout
+            ? 'bg-[#07080B]/95 flex flex-col relative overflow-hidden'
+            : `bg-[#0a0a0a]/90 backdrop-blur-sm border border-cyan-900/40 flex flex-col relative overflow-hidden ${
+                panelFlyout ? 'z-[210] shadow-[0_0_28px_rgba(8,145,178,0.14)]' : ''
+              }`
         }`}
         style={{
-          boxShadow: panelFlyout
-            ? undefined
-            : '0 0 15px rgba(8,145,178,0.06), inset 0 0 20px rgba(0,0,0,0.4)',
-          ...(expanded ? { flex: panelFlyout ? undefined : '1 1 0', minHeight: panelFlyout ? undefined : 0 } : {}),
+          boxShadow:
+            panelFlyout || embedded
+              ? undefined
+              : '0 0 15px rgba(8,145,178,0.06), inset 0 0 20px rgba(0,0,0,0.4)',
+          ...(bodyExpanded ? { flex: panelFlyout ? undefined : '1 1 0', minHeight: panelFlyout ? undefined : 0 } : {}),
           ...(panelFlyout
             ? {
                 position: 'fixed',
@@ -558,46 +566,48 @@ const MeshChat = React.memo(function MeshChat(props: MeshChatProps) {
         }}
       >
         {/* HEADER */}
-        <div
-          onClick={() => {
-            if (expanded && activeTab === 'infonet') {
-              requestInfonetLeave(() => setExpanded(false));
-            } else {
-              setExpanded(!expanded);
-            }
-          }}
-          className="flex items-center justify-between px-3 py-2.5 cursor-pointer hover:bg-cyan-950/30 transition-colors border-b border-cyan-900/40 shrink-0 select-none"
-        >
-          <div className="flex items-center gap-2">
-            <Antenna size={16} className="text-cyan-400" />
-            <span className="text-[12px] text-cyan-400 font-mono tracking-widest font-bold">
-              MESHTASTIC CHAT
-            </span>
-            {totalDmNotify > 0 && (
-              <span className="text-[11px] font-mono px-1.5 py-0.5 bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-[blink_1s_step-end_infinite]" />
-                {totalDmNotify}
+        {!embedded && (
+          <div
+            onClick={() => {
+              if (expanded && activeTab === 'infonet') {
+                requestInfonetLeave(() => setExpanded(false));
+              } else {
+                setExpanded(!expanded);
+              }
+            }}
+            className="flex items-center justify-between px-3 py-2.5 cursor-pointer hover:bg-cyan-950/30 transition-colors border-b border-cyan-900/40 shrink-0 select-none"
+          >
+            <div className="flex items-center gap-2">
+              <Antenna size={16} className="text-cyan-400" />
+              <span className="text-[12px] text-cyan-400 font-mono tracking-widest font-bold">
+                MESHTASTIC CHAT
               </span>
+              {totalDmNotify > 0 && (
+                <span className="text-[11px] font-mono px-1.5 py-0.5 bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-[blink_1s_step-end_infinite]" />
+                  {totalDmNotify}
+                </span>
+              )}
+            </div>
+            {expanded ? (
+              <Minus size={16} className="text-cyan-400" />
+            ) : (
+              <Plus size={16} className="text-cyan-400" />
             )}
           </div>
-          {expanded ? (
-            <Minus size={16} className="text-cyan-400" />
-          ) : (
-            <Plus size={16} className="text-cyan-400" />
-          )}
-        </div>
+        )}
 
         {/* EXPANDED BODY */}
-        {expanded && (
+        {bodyExpanded && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             {/* TAB BAR */}
-            <div className="flex border-b border-[var(--border-primary)]/50 shrink-0">
+            <div className="flex border-b border-white/[0.08] shrink-0">
               {[
                 {
                   key: 'dms' as Tab,
                   label: 'SHELL',
                   icon: <SquareTerminal size={10} />,
-                  badge: 0,
+                  badge: embedded ? totalDmNotify : 0,
                 },
                 { key: 'infonet' as Tab, label: 'INFONET', icon: <Shield size={10} />, badge: 0 },
                 { key: 'meshtastic' as Tab, label: 'MESHTASTIC', icon: <Radio size={10} />, badge: 0 },

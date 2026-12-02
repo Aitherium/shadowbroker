@@ -74,6 +74,8 @@ interface Props {
   onMinimizedChange?: (minimized: boolean) => void;
   /** When true the settings modal is open — status auto-refreshes on close. */
   settingsOpen?: boolean;
+  /** Rendered inside a FloatingPanel: hide the redundant internal accordion header. */
+  embedded?: boolean;
 }
 
 function toSelectedEntity(match: ShodanSearchMatch): SelectedEntity {
@@ -177,6 +179,7 @@ export default function ShodanPanel({
   isMinimized: isMinimizedProp,
   onMinimizedChange,
   settingsOpen,
+  embedded = false,
 }: Props) {
   const { t } = useTranslation();
   const [internalMinimized, setInternalMinimized] = useState(true);
@@ -499,33 +502,43 @@ export default function ShodanPanel({
     return 'No local Shodan overlay loaded';
   }, [countSummary, currentResults.length, hostSummary, unmappedCount]);
 
-  return (
-    <div className="pointer-events-auto flex-shrink-0 border border-green-700/40 bg-black/75 backdrop-blur-sm shadow-[0_0_18px_rgba(34,197,94,0.12)]">
-      <div
-        className="flex items-center justify-between border-b border-green-700/30 bg-green-950/20 px-3 py-2.5 cursor-pointer hover:bg-green-950/40 transition-colors"
-        onClick={() => setIsMinimized((prev) => !prev)}
-      >
-        <div className="flex items-center gap-2">
-          <Radar size={16} className="text-green-400" />
-          <span className="text-[12px] font-mono font-bold tracking-widest text-green-400">
-            {t('shodan.title').toUpperCase()}
-          </span>
-          {currentResults.length > 0 && (
-            <span className="text-[11px] font-mono px-1.5 py-0.5 bg-green-900/30 border border-green-700/30 text-green-300">
-              {currentResults.length.toLocaleString()} MAPPED
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          {isMinimized ? (
-            <Plus size={16} className="text-green-400" />
-          ) : (
-            <Minus size={16} className="text-green-400" />
-          )}
-        </div>
-      </div>
+  const bodyOpen = embedded || !isMinimized;
 
-      {!isMinimized && (
+  return (
+    <div
+      className={
+        embedded
+          ? 'pointer-events-auto flex flex-col flex-1 min-h-0 bg-[#07080B]/95'
+          : 'pointer-events-auto flex-shrink-0 border border-green-700/40 bg-black/75 backdrop-blur-sm shadow-[0_0_18px_rgba(34,197,94,0.12)]'
+      }
+    >
+      {!embedded && (
+        <div
+          className="flex items-center justify-between border-b border-green-700/30 bg-green-950/20 px-3 py-2.5 cursor-pointer hover:bg-green-950/40 transition-colors"
+          onClick={() => setIsMinimized((prev) => !prev)}
+        >
+          <div className="flex items-center gap-2">
+            <Radar size={16} className="text-green-400" />
+            <span className="text-[12px] font-mono font-bold tracking-widest text-green-400">
+              {t('shodan.title').toUpperCase()}
+            </span>
+            {currentResults.length > 0 && (
+              <span className="text-[11px] font-mono px-1.5 py-0.5 bg-green-900/30 border border-green-700/30 text-green-300">
+                {currentResults.length.toLocaleString()} MAPPED
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {isMinimized ? (
+              <Plus size={16} className="text-green-400" />
+            ) : (
+              <Minus size={16} className="text-green-400" />
+            )}
+          </div>
+        </div>
+      )}
+
+      {bodyOpen && (
       <>
       <div className="px-3 py-2">
         <div className="mb-2 flex items-center gap-1.5 text-[11px] font-mono">
@@ -542,6 +555,11 @@ export default function ShodanPanel({
               {item.toUpperCase()}
             </button>
           ))}
+          {embedded && currentResults.length > 0 && (
+            <span className="text-[10px] font-mono px-1.5 py-0.5 bg-green-900/30 border border-green-700/30 text-green-300">
+              {currentResults.length.toLocaleString()} MAPPED
+            </span>
+          )}
           <button
             onClick={refreshStatus}
             title="Refresh Shodan status"
