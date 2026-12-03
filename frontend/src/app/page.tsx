@@ -87,9 +87,11 @@ import {
   PanelsMenu,
   PanelWorkspaceProvider,
   usePanelWorkspace,
+  NARROW_DESKTOP_BREAKPOINT,
 } from '@/components/panels';
 import { bringToFront, patchPanel } from '@/lib/panelLayout';
 import RadialCommandMenu from '@/components/RadialCommandMenu';
+import { countTotalActiveLayers } from '@/lib/radialCatalog';
 
 // Use dynamic loads for Maplibre to avoid SSR window is not defined errors
 const MaplibreViewer = dynamic(() => import('@/components/MaplibreViewer'), { ssr: false });
@@ -109,8 +111,15 @@ export default function Dashboard() {
 }
 
 function DashboardInner() {
-  const { layout: panelLayout, update: updatePanelLayout, isMobile } = usePanelWorkspace();
-  const dockWidths = panelLayout.docks;
+  const {
+    update: updatePanelLayout,
+    isMobile,
+    isNarrowDesktop,
+    effectiveDockWidth,
+    setMobileActive,
+  } = usePanelWorkspace();
+  const leftDockWidth = effectiveDockWidth('left');
+  const rightDockWidth = effectiveDockWidth('right');
   /** Make sure a workspace panel is visible (un-close + expand + raise) before routing into it. */
   const revealPanel = useCallback(
     (id: string) =>
@@ -144,28 +153,71 @@ function DashboardInner() {
   const [leftOpen, setLeftOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(true);
   const [tickerOpen, setTickerOpen] = useState(true);
+  const [radialOpen, setRadialOpen] = useState(false);
+  const [dockPrefsHydrated, setDockPrefsHydrated] = useState(false);
 
-  // Persist UI panel states
+  // Persist UI panel states with viewport-safe map-first defaults
   useEffect(() => {
+    const narrow = window.innerWidth < NARROW_DESKTOP_BREAKPOINT;
+    const migrated = localStorage.getItem('sb_radial_layout_v2') === '1';
     const l = localStorage.getItem('sb_left_open');
     const r = localStorage.getItem('sb_right_open');
     const tk = localStorage.getItem('sb_ticker_open');
-    if (l !== null) setLeftOpen(l === 'true');
-    if (r !== null) setRightOpen(r === 'true');
+
+    if (!migrated) {
+      // One-time map-first reset so visitors returning from pre-radial builds
+      // don't land with colliding left/right docks over the globe.
+      localStorage.setItem('sb_radial_layout_v2', '1');
+      setLeftOpen(false);
+      setRightOpen(!narrow);
+    } else {
+      const nextLeft = l !== null ? l === 'true' : false;
+      const nextRight = r !== null ? r === 'true' : !narrow;
+      if (narrow && nextLeft && nextRight) {
+        setLeftOpen(false);
+        setRightOpen(true);
+      } else {
+        setLeftOpen(nextLeft);
+        setRightOpen(nextRight);
+      }
+    }
     if (tk !== null) setTickerOpen(tk === 'true');
+    setDockPrefsHydrated(true);
   }, []);
 
+  // On narrow desktop / tablet split-screen (<1180px), keep at most one side
+  // dock open at a time so the left and right columns never cross over each other.
+  const prevLeftOpenRef = useRef(leftOpen);
+  const prevRightOpenRef = useRef(rightOpen);
   useEffect(() => {
+    const leftJustOpened = leftOpen && !prevLeftOpenRef.current;
+    const rightJustOpened = rightOpen && !prevRightOpenRef.current;
+    prevLeftOpenRef.current = leftOpen;
+    prevRightOpenRef.current = rightOpen;
+    if (!isNarrowDesktop || !leftOpen || !rightOpen) return;
+    if (leftJustOpened) {
+      setRightOpen(false);
+    } else if (rightJustOpened) {
+      setLeftOpen(false);
+    } else {
+      setLeftOpen(false);
+    }
+  }, [isNarrowDesktop, leftOpen, rightOpen]);
+
+  useEffect(() => {
+    if (!dockPrefsHydrated) return;
     localStorage.setItem('sb_left_open', leftOpen.toString());
-  }, [leftOpen]);
+  }, [leftOpen, dockPrefsHydrated]);
 
   useEffect(() => {
+    if (!dockPrefsHydrated) return;
     localStorage.setItem('sb_right_open', rightOpen.toString());
-  }, [rightOpen]);
+  }, [rightOpen, dockPrefsHydrated]);
 
   useEffect(() => {
+    if (!dockPrefsHydrated) return;
     localStorage.setItem('sb_ticker_open', tickerOpen.toString());
-  }, [tickerOpen]);
+  }, [tickerOpen, dockPrefsHydrated]);
 
   // Issue #298: kick the one-time backend Sentinel-status check on mount.
   // This populates the cached value that ``hasSentinelCredentials()`` reads
@@ -573,9 +625,17 @@ function DashboardInner() {
   // Public visitors on a hosted instance see the map, not operator first-run modals.
   const operatorAccess = useOperatorAccess();
 
+  const activeLayerCount = useMemo(
+    () => countTotalActiveLayers(activeLayers).active,
+    [activeLayers],
+  );
+
   return (
     <>
-      <main className="fixed inset-0 w-full h-full bg-[var(--bg-primary)] overflow-hidden font-sans">
+      <main
+        className="fixed inset-x-0 bottom-0 w-full bg-[var(--bg-primary)] overflow-hidden font-sans"
+        style={{ top: 'var(--aither-cbar-h, 0px)' }}
+      >
         {/* MAPLIBRE WEBGL OVERLAY */}
         <ErrorBoundary name="Map">
           <MaplibreViewer
@@ -627,28 +687,33 @@ function DashboardInner() {
               initial={{ opacity: 0, y: -20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 1 }}
-              className="absolute top-2 left-2 md:top-6 md:left-6 z-[200] pointer-events-none flex items-center gap-2 md:gap-4 hud-zone"
+              className="absolute top-2 left-2 md:top-6 md:left-6 z-[200] pointer-events-none flex items-center gap-1.5 sm:gap-2 md:gap-4 hud-zone max-w-[calc(100vw-6.5rem)] md:max-w-none"
             >
-              <div className="w-8 h-8 flex items-center justify-center">
+              <div className="w-7 h-7 md:w-8 md:h-8 flex items-center justify-center shrink-0">
                 {/* Target Reticle Icon */}
-                <div className="w-6 h-6 rounded-full border border-cyan-500 relative flex items-center justify-center">
-                  <div className="w-4 h-4 rounded-full bg-cyan-500/30"></div>
+                <div className="w-5 h-5 md:w-6 md:h-6 rounded-full border border-cyan-500 relative flex items-center justify-center">
+                  <div className="w-3 h-3 md:w-4 md:h-4 rounded-full bg-cyan-500/30"></div>
                   <div className="absolute top-[-2px] bottom-[-2px] w-[1px] bg-cyan-500"></div>
                   <div className="absolute left-[-2px] right-[-2px] h-[1px] bg-cyan-500"></div>
                 </div>
               </div>
-              <div className="flex flex-col">
+              <div className="flex flex-col min-w-0">
                 <h1
-                  className="text-base md:text-2xl font-bold tracking-[0.15em] md:tracking-[0.4em] text-[var(--text-primary)] flex items-center gap-2 md:gap-3 text-glow whitespace-nowrap"
+                  className="text-xs sm:text-base lg:text-2xl font-bold tracking-[0.12em] sm:tracking-[0.2em] lg:tracking-[0.4em] text-[var(--text-primary)] flex items-center gap-1.5 sm:gap-2 lg:gap-3 text-glow whitespace-nowrap"
                   style={{ fontFamily: 'var(--font-roboto-mono), monospace' }}
                 >
-                  S H A D O W <span className="text-cyan-400">B R O K E R</span>
+                  <span className="md:hidden">SHADOW</span>
+                  <span className="hidden md:inline">S H A D O W</span>{' '}
+                  <span className="text-cyan-400 md:hidden">BROKER</span>
+                  <span className="text-cyan-400 hidden md:inline">B R O K E R</span>
                 </h1>
-                <span className="hidden md:block text-[11px] text-[var(--text-muted)] font-mono tracking-[0.3em] mt-1 ml-1">
+                <span className="hidden md:block text-[11px] text-[var(--text-muted)] font-mono tracking-[0.22em] lg:tracking-[0.3em] mt-1 ml-1">
                   {t('brand.subtitle')}
                 </span>
               </div>
-              <UniverseTravel />
+              <div className="hidden sm:block">
+                <UniverseTravel />
+              </div>
             </motion.div>
 
             {/* SYSTEM METRICS TOP LEFT */}
@@ -665,8 +730,15 @@ function DashboardInner() {
                 HUD popups (EntityGraph 250) < ticker (8000) < FLOATS (8500) <
                 PANELS menu (8600) < offline banner (9000) < modals (9998+). */}
             <PanelFloatLayer className="z-[8500]" />
-            <PanelsMenu className="hidden md:block absolute top-2 left-1/2 -translate-x-1/2 z-[8600]" />
-            <MobilePanelBar />
+            <PanelsMenu className="hidden md:block absolute top-2 right-6 lg:left-1/2 lg:right-auto lg:-translate-x-1/2 z-[8600]" />
+            <MobilePanelBar
+              onOpenRadial={() => {
+                setMobileActive(null);
+                setRadialOpen(true);
+              }}
+              radialOpen={radialOpen}
+              activeLayerCount={activeLayerCount}
+            />
 
             {/* PERSISTENT COMPACT TOP-LEFT OBSIDIAN TOOLBAR — stays 1 click away even when leftOpen === false */}
             <div className="hidden md:block absolute top-[5.25rem] left-6 z-[202] pointer-events-auto hud-zone">
@@ -687,6 +759,8 @@ function DashboardInner() {
               onSettingsClick={() => setSettingsOpen(true)}
               onLegendClick={() => setLegendOpen(true)}
               onOpenSarAoiEditor={() => setSarAoiEditorOpen(true)}
+              open={radialOpen}
+              onOpenChange={setRadialOpen}
             />
 
             {/* LEFT DOCK — scrollbar on LEFT edge; bounded below the compact toolbar and above the bottom HUD bar */}
@@ -915,7 +989,7 @@ function DashboardInner() {
             {/* LEFT SIDEBAR TOGGLE TAB — aligns with Data Layers section */}
             <motion.div
               className="hidden md:block absolute left-0 top-[12.5rem] z-[201] pointer-events-auto hud-zone"
-              animate={{ x: leftOpen ? dockWidths.left.width + 24 : 0 }}
+              animate={{ x: leftOpen ? leftDockWidth + 24 : 0 }}
               transition={{ type: 'spring', damping: 30, stiffness: 250 }}
             >
               <button
@@ -935,7 +1009,7 @@ function DashboardInner() {
             {/* RIGHT SIDEBAR TOGGLE TAB */}
             <motion.div
               className="hidden md:block absolute right-0 top-[12.5rem] z-[201] pointer-events-auto hud-zone"
-              animate={{ x: rightOpen ? -(dockWidths.right.width + 24) : 0 }}
+              animate={{ x: rightOpen ? -(rightDockWidth + 24) : 0 }}
               transition={{ type: 'spring', damping: 30, stiffness: 250 }}
             >
               <button
@@ -1035,10 +1109,14 @@ function DashboardInner() {
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 1, duration: 1 }}
-                className="absolute bottom-14 md:bottom-9 left-1/2 -translate-x-1/2 z-[200] pointer-events-auto flex flex-col items-center gap-2 hud-zone max-w-[calc(100vw-1rem)]"
+                className={`absolute bottom-[3.75rem] md:bottom-9 z-[200] pointer-events-auto flex flex-col gap-1.5 md:gap-2 hud-zone ${
+                  locateBarOpen
+                    ? 'left-2 right-2 items-center md:left-1/2 md:right-auto md:-translate-x-1/2'
+                    : 'left-2 items-start md:left-1/2 md:-translate-x-1/2 md:items-center max-w-[calc(100vw-4.75rem)] md:max-w-[calc(100vw-8.5rem)]'
+                }`}
               >
                 {/* SCALE BAR + LOCATE BAR — centered above the bottom HUD bar, clear of both side docks */}
-                <div className="flex items-center justify-center gap-3">
+                <div className="flex items-center justify-start md:justify-center gap-2 md:gap-3">
                   {!locateBarOpen && (
                     <div
                       className="hidden md:flex items-center bg-[#0a0a0a]/85 border border-cyan-900/40 px-3 py-1.5 backdrop-blur-sm"
@@ -1064,15 +1142,15 @@ function DashboardInner() {
                 </div>
 
                 <div
-                  className="bg-[#0a0a0a]/90 border border-cyan-900/40 px-3 xl:px-6 py-2 flex items-center gap-3 xl:gap-6 border-b-2 border-b-cyan-800 cursor-pointer backdrop-blur-sm"
+                  className="bg-[#07080B]/92 border border-white/[0.1] px-2.5 py-1.5 md:px-4 xl:px-6 md:py-2 flex items-center gap-2.5 md:gap-4 xl:gap-6 border-b-2 border-b-cyan-800 cursor-pointer backdrop-blur-md rounded-[3px] max-w-full overflow-hidden"
                   onClick={cycleStyle}
                 >
-                  {/* Coordinates */}
-                  <div className="flex flex-col items-center min-w-[120px] xl:min-w-[140px]">
+                  {/* Coordinates (desktop hover only — touch phones have no pointer hover) */}
+                  <div className="hidden md:flex flex-col items-center min-w-[116px] xl:min-w-[140px]">
                     <div className="text-[10px] text-[var(--text-muted)] font-mono tracking-[0.2em]">
                       {t('controls.coordinates')}
                     </div>
-                    <div className="text-[13px] xl:text-[14px] text-cyan-400 font-mono font-bold tracking-wide whitespace-nowrap">
+                    <div className="text-[12px] xl:text-[14px] text-cyan-400 font-mono font-bold tracking-wide whitespace-nowrap">
                       {mouseCoords
                         ? `${mouseCoords.lat.toFixed(4)}, ${mouseCoords.lng.toFixed(4)}`
                         : '0.0000, 0.0000'}
@@ -1080,33 +1158,33 @@ function DashboardInner() {
                   </div>
 
                   {/* Divider */}
-                  <div className="w-px h-6 bg-[var(--border-primary)]" />
+                  <div className="hidden md:block w-px h-6 bg-[var(--border-primary)]" />
 
-                  {/* Location name */}
-                  <div className="flex flex-col items-center min-w-[140px] xl:min-w-[180px] max-w-[260px] xl:max-w-[320px]">
+                  {/* Location name (desktop hover only) */}
+                  <div className="hidden md:flex flex-col items-center min-w-[110px] lg:min-w-[140px] xl:min-w-[180px] max-w-[160px] lg:max-w-[230px] xl:max-w-[320px]">
                     <div className="text-[10px] text-[var(--text-muted)] font-mono tracking-[0.2em]">
                       {t('controls.location')}
                     </div>
-                    <div className="text-[12px] xl:text-[13px] text-[var(--text-secondary)] font-mono truncate max-w-[260px] xl:max-w-[320px]">
+                    <div className="text-[12px] xl:text-[13px] text-[var(--text-secondary)] font-mono truncate max-w-full">
                       {locationLabel || t('controls.hoverMap')}
                     </div>
                   </div>
 
                   {/* Divider */}
-                  <div className="w-px h-6 bg-[var(--border-primary)]" />
+                  <div className="hidden md:block w-px h-6 bg-[var(--border-primary)]" />
 
                   {/* Style preset (compact) */}
                   <div className="flex flex-col items-center">
-                    <div className="text-[10px] text-[var(--text-muted)] font-mono tracking-[0.2em]">
+                    <div className="text-[8.5px] md:text-[10px] text-[var(--text-muted)] font-mono tracking-[0.16em] md:tracking-[0.2em]">
                       {t('controls.style')}
                     </div>
-                    <div className="text-[13px] xl:text-[14px] text-cyan-400 font-mono font-bold whitespace-nowrap">
+                    <div className="text-[11px] md:text-[13px] xl:text-[14px] text-cyan-400 font-mono font-bold whitespace-nowrap">
                       {activeStyle}
                     </div>
                   </div>
 
                   {/* Divider */}
-                  <div className="w-px h-6 bg-[var(--border-primary)]" />
+                  <div className="w-px h-5 md:h-6 bg-[var(--border-primary)]" />
 
                   {/* Space Weather */}
                   {(() => {
@@ -1116,11 +1194,11 @@ function DashboardInner() {
                         className="flex flex-col items-center"
                         title={`Kp Index: ${sw?.kp_index ?? 'N/A'}`}
                       >
-                        <div className="text-[10px] text-[var(--text-muted)] font-mono tracking-[0.2em]">
+                        <div className="text-[8.5px] md:text-[10px] text-[var(--text-muted)] font-mono tracking-[0.16em] md:tracking-[0.2em]">
                           {t('controls.solar')}
                         </div>
                         <div
-                          className={`text-[13px] xl:text-[14px] font-mono font-bold whitespace-nowrap ${
+                          className={`text-[11px] md:text-[13px] xl:text-[14px] font-mono font-bold whitespace-nowrap ${
                             (sw?.kp_index ?? 0) >= 5
                               ? 'text-red-400'
                               : (sw?.kp_index ?? 0) >= 4
@@ -1134,11 +1212,11 @@ function DashboardInner() {
                     );
                   })()}
 
-                  {/* Divider */}
-                  <div className="w-px h-6 bg-[var(--border-primary)]" />
+                  {/* Divider (wide desktop only — avoids bottom bar overflow on tablets/phones) */}
+                  <div className="hidden xl:block w-px h-6 bg-[var(--border-primary)]" />
 
-                  {/* Feed Health */}
-                  <div className="flex items-center gap-2.5 xl:gap-3">
+                  {/* Feed Health (wide desktop only) */}
+                  <div className="hidden xl:flex items-center gap-2.5 xl:gap-3">
                     {feedHealth.map((f) => (
                       <div key={f.label} className="flex items-center gap-1 text-[10px] font-mono tracking-wider whitespace-nowrap">
                         <span className={`feed-dot feed-dot-${f.status}`} />
@@ -1303,9 +1381,9 @@ function DashboardInner() {
             </span>
           </div>
         )}
-        {/* BOTTOM TICKER TOGGLE TAB — moved to center-right to avoid panel overlap */}
+        {/* BOTTOM TICKER TOGGLE TAB — anchored right on narrow screens, clear of right dock on xl */}
         <motion.div
-           className={`hidden md:block absolute bottom-0 right-[28rem] z-[8001] pointer-events-auto hud-zone transition-opacity duration-300 ${tickerOpen ? 'opacity-100' : 'opacity-40 hover:opacity-100'}`}
+           className={`hidden md:block absolute bottom-0 right-6 ${rightOpen ? 'xl:right-[28rem]' : ''} z-[8001] pointer-events-auto hud-zone transition-opacity duration-300 ${tickerOpen ? 'opacity-100' : 'opacity-40 hover:opacity-100'}`}
            animate={{ y: tickerOpen ? -28 : 0 }}
            transition={{ type: 'spring', damping: 30, stiffness: 250 }}
         >

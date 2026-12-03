@@ -1,7 +1,14 @@
 import React, { useEffect } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { FloatingPanel, PanelDock, PanelFloatLayer, PanelsMenu, PanelWorkspaceProvider } from '@/components/panels';
+import {
+  FloatingPanel,
+  MobilePanelBar,
+  PanelDock,
+  PanelFloatLayer,
+  PanelsMenu,
+  PanelWorkspaceProvider,
+} from '@/components/panels';
 import { PANEL_LAYOUT_STORAGE_KEY } from '@/lib/panelLayout';
 
 const mounts = vi.fn();
@@ -179,5 +186,45 @@ describe('FloatingPanel workspace', () => {
     expect(shell.dataset.panelMode).toBe('floating');
     expect(shell.style.height).toBe('');
     expect(shell.querySelector('[data-resize="se"]')).toBeNull();
+  });
+
+  it('collapses right-dock mobile tools behind a top toggle chip and exposes pinned RADIAL button in MobilePanelBar', async () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true, writable: true });
+    const onOpenRadial = vi.fn();
+
+    try {
+      render(
+        <PanelWorkspaceProvider>
+          <PanelDock side="right" open>
+            <div data-testid="mobile-top-controls">NODE + SEARCH</div>
+          </PanelDock>
+          <FloatingPanel id="data-layers" title="DATA LAYERS" defaultDock="left" order={0}>
+            <Probe />
+          </FloatingPanel>
+          <MobilePanelBar onOpenRadial={onOpenRadial} activeLayerCount={19} />
+        </PanelWorkspaceProvider>,
+      );
+
+      // Top search/node controls start collapsed on mobile so the globe stays unobstructed
+      const toggleBtn = await screen.findByTestId('mobile-top-tools-toggle');
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+      fireEvent.click(toggleBtn);
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+      expect(screen.getByTestId('mobile-top-controls')).toBeTruthy();
+
+      // Pinned RADIAL button in MobilePanelBar shows count and fires onOpenRadial
+      const radialBtn = screen.getByTestId('mobile-radial-button');
+      expect(radialBtn.textContent).toContain('RADIAL');
+      expect(radialBtn.textContent).toContain('19');
+      fireEvent.click(radialBtn);
+      expect(onOpenRadial).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        value: originalWidth,
+        configurable: true,
+        writable: true,
+      });
+    }
   });
 });

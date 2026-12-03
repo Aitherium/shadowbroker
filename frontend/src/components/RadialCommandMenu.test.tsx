@@ -481,4 +481,63 @@ describe('RadialCommandMenu component', () => {
     rerender(<StatefulRadialHarness leftDockOpen={true} onToggleLeftDock={onToggleLeftDock} />);
     expect(screen.getByTestId('radial-classic-dock-toggle').textContent).toContain('HIDE DOCK');
   });
+
+  it('renders touch-first Obsidian Radial Sheet on mobile (<640px) with 6-domain ring, 2-col layer grid, and mobile module sheet routing', () => {
+    const originalWidth = window.innerWidth;
+    const originalHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true, writable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true, writable: true });
+
+    try {
+      let latestLayers = getDefaultActiveLayers();
+      let latestWs: PanelWorkspaceValue | null = null;
+      render(
+        <StatefulRadialHarness
+          initialLayers={latestLayers}
+          onLayersChange={(next) => {
+            latestLayers = next;
+          }}
+          onWorkspace={(ws) => {
+            latestWs = ws;
+          }}
+        />,
+      );
+
+      // Open from the floating Command Orb
+      fireEvent.click(screen.getByTestId('radial-command-orb'));
+      expect(screen.getByTestId('radial-mobile-layout')).toBeTruthy();
+
+      // 6-domain radial ring is rendered & interactive
+      expect(screen.getByTestId('radial-domain-air_space')).toBeTruthy();
+      expect(screen.getByTestId('radial-domain-civic_local')).toBeTruthy();
+
+      // Switch domain via radial wedge and toggle a touch card without closing
+      fireEvent.click(screen.getByTestId('radial-domain-civic_local'));
+      const alprBtn = screen.getByTestId('radial-layer-civic_alpr');
+      const prevAlpr = latestLayers.civic_alpr;
+      fireEvent.click(alprBtn);
+      expect(latestLayers.civic_alpr).toBe(!prevAlpr);
+      expect(screen.getByTestId('radial-command-modal')).toBeTruthy();
+
+      // Launch a module -> opens as mobile bottom sheet and closes radial menu
+      fireEvent.click(screen.getByTestId('radial-domain-modules_tools'));
+      fireEvent.click(screen.getByTestId('radial-module-shodan'));
+      expect(screen.queryByTestId('radial-command-modal')).toBeNull();
+      expect(latestWs).not.toBeNull();
+      const ws = latestWs!;
+      expect(ws.isMobile).toBe(true);
+      expect(ws.mobileActive).toBe('shodan');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        value: originalWidth,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(window, 'innerHeight', {
+        value: originalHeight,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
 });

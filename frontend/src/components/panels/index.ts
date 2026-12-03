@@ -14,5 +14,12 @@
  */
 export { default as FloatingPanel } from './FloatingPanel';
 export type { FloatingPanelProps } from './FloatingPanel';
-export { PanelWorkspaceProvider, usePanelWorkspace, useDockWidth } from './PanelWorkspace';
+export {
+  PanelWorkspaceProvider,
+  usePanelWorkspace,
+  useDockWidth,
+  MOBILE_BREAKPOINT,
+  NARROW_DESKTOP_BREAKPOINT,
+  MOBILE_BAR_HEIGHT,
+} from './PanelWorkspace';
 export { MobilePanelBar, PanelDock, PanelFloatLayer, PanelsMenu } from './PanelDock';

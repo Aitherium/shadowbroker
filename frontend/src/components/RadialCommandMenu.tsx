@@ -36,6 +36,8 @@ export interface RadialCommandMenuProps {
   onSettingsClick: () => void;
   onLegendClick: () => void;
   onOpenSarAoiEditor?: () => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 type HoveredItem =
@@ -60,6 +62,15 @@ const OUTER_R_OUT = 306;
 const INNER_SECTOR_GAP_DEG = 2.4;
 const INNER_START_OFFSET_DEG = -30;
 const MAX_SEARCH_WEDGES = 18;
+const COMPACT_WHEEL_BREAKPOINT = 640;
+
+// Mobile touch-first domain ring geometry (260x260 viewBox)
+const MOBILE_VIEWBOX = 260;
+const MOBILE_CX = MOBILE_VIEWBOX / 2;
+const MOBILE_CY = MOBILE_VIEWBOX / 2;
+const MOBILE_CORE_R = 48;
+const MOBILE_INNER_R_IN = 53;
+const MOBILE_INNER_R_OUT = 122;
 
 const OBSIDIAN_BG = '#07080B';
 const OBSIDIAN_SURFACE = '#0C0E13';
@@ -82,13 +93,34 @@ export function RadialCommandMenu({
   onSettingsClick,
   onLegendClick,
   onOpenSarAoiEditor,
+  open: controlledOpen,
+  onOpenChange,
 }: RadialCommandMenuProps) {
   const workspace = usePanelWorkspace();
-  const [isOpen, setIsOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const isOpen = controlledOpen ?? uncontrolledOpen;
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
+
+  const setOpenState = useCallback(
+    (next: boolean) => {
+      if (controlledOpen === undefined) setUncontrolledOpen(next);
+      onOpenChange?.(next);
+    },
+    [controlledOpen, onOpenChange],
+  );
+
   const [activeDomainId, setActiveDomainId] = useState<RadialDomainId>('air_space');
   const [hoveredItem, setHoveredItem] = useState<HoveredItem>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isCompactWheel = workspace.viewport.width < COMPACT_WHEEL_BREAKPOINT;
+  const wheelSize = Math.max(
+    340,
+    Math.min(workspace.viewport.width - 32, workspace.viewport.height - 132, 620),
+  );
+  const coreScale = wheelSize / VIEWBOX_SIZE;
 
   const totalStats = useMemo(() => countTotalActiveLayers(activeLayers), [activeLayers]);
   const activeRatio = totalStats.total > 0 ? totalStats.active / totalStats.total : 0;
@@ -120,16 +152,15 @@ export function RadialCommandMenu({
   );
 
   const closeMenu = useCallback(() => {
-    setIsOpen(false);
+    setOpenState(false);
     setHoveredItem(null);
-  }, []);
+  }, [setOpenState]);
 
   const toggleMenu = useCallback(() => {
-    setIsOpen((prev) => {
-      if (prev) setHoveredItem(null);
-      return !prev;
-    });
-  }, []);
+    const next = !isOpenRef.current;
+    if (!next) setHoveredItem(null);
+    setOpenState(next);
+  }, [setOpenState]);
 
   // Global keyboard shortcuts: R toggles wheel, Escape closes, 1-6/Arrows navigate, / focuses search
   useEffect(() => {
@@ -268,7 +299,8 @@ export function RadialCommandMenu({
 
   const outerItems = useMemo<OuterWedgeItem[]>(() => {
     if (isSearching) {
-      return searchMatches.slice(0, MAX_SEARCH_WEDGES).map((match) =>
+      const matches = isCompactWheel ? searchMatches : searchMatches.slice(0, MAX_SEARCH_WEDGES);
+      return matches.map((match) =>
         match.kind === 'layer'
           ? {
               kind: 'layer',
@@ -301,7 +333,7 @@ export function RadialCommandMenu({
       accent: domain.accent,
       isActive: Boolean(activeLayers[entry.key]),
     }));
-  }, [activeDomainId, activeLayers, isModuleOpen, isSearching, searchMatches]);
+  }, [activeDomainId, activeLayers, isCompactWheel, isModuleOpen, isSearching, searchMatches]);
 
   const activeDomainMeta = RADIAL_DOMAIN_BY_ID[activeDomainId];
 
@@ -401,10 +433,16 @@ export function RadialCommandMenu({
   const orbDashOffset = orbCircumference * (1 - activeRatio);
   const orbAccent = isOpen ? activeDomainMeta.accent : '#06b6d4';
 
+  const hideOrbForMobileSheet = workspace.isMobile && workspace.mobileActive !== null;
+
   return (
     <>
       {/* ── FLOATING OBSIDIAN COMMAND ORB ─────────────────────────────────── */}
-      <div className="fixed left-4 bottom-16 md:left-6 md:bottom-[7.25rem] z-[8400] group/orb select-none">
+      <div
+        className={`fixed right-3 bottom-[4.25rem] md:left-6 md:right-auto md:bottom-[7.25rem] z-[8400] group/orb select-none ${
+          hideOrbForMobileSheet ? 'hidden md:block' : ''
+        }`}
+      >
         <button
           type="button"
           data-testid="radial-command-orb"
@@ -514,9 +552,9 @@ export function RadialCommandMenu({
           </span>
         </button>
 
-        {/* Compact tooltip */}
+        {/* Compact tooltip (desktop hover/focus only) */}
         <div
-          className="pointer-events-none absolute left-14 top-1/2 -translate-y-1/2 opacity-0 translate-x-1 group-hover/orb:opacity-100 group-hover/orb:translate-x-0 group-focus-within/orb:opacity-100 group-focus-within/orb:translate-x-0 transition-all duration-150 whitespace-nowrap px-2 py-1 rounded text-[10px] font-mono tracking-widest uppercase"
+          className="hidden md:block pointer-events-none absolute left-14 top-1/2 -translate-y-1/2 opacity-0 translate-x-1 group-hover/orb:opacity-100 group-hover/orb:translate-x-0 group-focus-within/orb:opacity-100 group-focus-within/orb:translate-x-0 transition-all duration-150 whitespace-nowrap px-2 py-1 rounded text-[10px] font-mono tracking-widest uppercase"
           style={{
             backgroundColor: OBSIDIAN_SURFACE,
             border: '1px solid rgba(255,255,255,0.12)',
@@ -534,34 +572,499 @@ export function RadialCommandMenu({
           aria-modal="true"
           aria-label="Radial Command Menu"
           data-testid="radial-command-modal"
-          className="fixed inset-0 z-[8700] flex flex-col items-center justify-center p-3 select-none"
+          className={`fixed inset-x-0 bottom-0 z-[8900] flex flex-col items-center select-none ${
+            isCompactWheel
+              ? 'justify-end p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))]'
+              : 'justify-center p-3'
+          }`}
+          style={{ top: 'var(--aither-cbar-h, 0px)' }}
         >
           {/* Obsidian backdrop */}
           <div
             data-testid="radial-backdrop"
             onClick={closeMenu}
-            className="absolute inset-0 bg-[#050609]/76 backdrop-blur-[4px]"
+            className="absolute inset-0 bg-[#050609]/80 backdrop-blur-[4px]"
           />
 
-          {/* Wheel stage */}
-          <div className="relative z-10 flex flex-col items-center">
-            {/* Top-right compact close button */}
-            <button
-              type="button"
-              onClick={closeMenu}
-              aria-label="Close Radial Command Menu"
-              data-testid="radial-close-button"
-              className="absolute -top-1 -right-1 z-20 flex items-center gap-1 px-2 py-1 rounded text-[10px] font-mono tracking-wider text-zinc-300 hover:text-white transition-colors"
-              style={{
-                backgroundColor: OBSIDIAN_SURFACE,
-                border: '1px solid rgba(255,255,255,0.12)',
-              }}
+          {isCompactWheel ? (
+            /* ── MOBILE TOUCH-FIRST OBSIDIAN RADIAL SHEET (< 640px) ──────── */
+            <div
+              data-testid="radial-mobile-layout"
+              className="relative z-10 w-full max-w-[440px] max-h-full flex flex-col rounded-xl overflow-hidden bg-[#07080B]/97 border border-white/[0.12] shadow-[0_20px_60px_rgba(0,0,0,0.92)]"
             >
-              <span>ESC</span>
-              <X size={12} />
-            </button>
+              {/* Header */}
+              <div className="flex items-center justify-between gap-2 px-3 py-2.5 bg-[#0C0E13]/95 border-b border-white/[0.08] shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{
+                      backgroundColor: activeDomainMeta.accent,
+                      boxShadow: `0 0 8px ${hexToRgba(activeDomainMeta.accent, 0.7)}`,
+                    }}
+                  />
+                  <span className="text-[11px] font-mono font-bold tracking-[0.18em] text-zinc-100 truncate">
+                    RADIAL COMMAND
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-[#07080B] border border-white/[0.1] text-[9.5px] font-mono tabular-nums text-cyan-300 shrink-0">
+                    {totalStats.active}/{totalStats.total}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeMenu}
+                  aria-label="Close Radial Command Menu"
+                  data-testid="radial-close-button"
+                  className="w-9 h-9 -mr-1 rounded-md flex items-center justify-center text-zinc-300 hover:text-white active:bg-white/[0.08] transition-colors"
+                >
+                  <X size={18} />
+                </button>
+              </div>
 
-            <div className="relative w-[min(92vw,620px)] h-[min(92vw,620px)]">
+              {/* Upper Centerpiece: Touch-Sized 6-Domain Radial Wheel */}
+              <div className="shrink-0 flex flex-col items-center pt-2.5 pb-2 px-3 bg-[#07080B]/95 border-b border-white/[0.06]">
+                <div className="relative w-[min(236px,62vw)] h-[min(236px,62vw)]">
+                  <svg
+                    viewBox={`0 0 ${MOBILE_VIEWBOX} ${MOBILE_VIEWBOX}`}
+                    className="w-full h-full overflow-visible"
+                    role="presentation"
+                  >
+                    <circle
+                      cx={MOBILE_CX}
+                      cy={MOBILE_CY}
+                      r={MOBILE_INNER_R_OUT + 4}
+                      fill="rgba(12,14,19,0.55)"
+                      stroke="rgba(255,255,255,0.06)"
+                      strokeWidth="1"
+                    />
+                    <g data-testid="radial-inner-ring">
+                      {RADIAL_DOMAINS.map((domain, idx) => {
+                        const sectorSpan = 360 / RADIAL_DOMAINS.length;
+                        const startDeg =
+                          INNER_START_OFFSET_DEG + idx * sectorSpan + INNER_SECTOR_GAP_DEG / 2;
+                        const endDeg =
+                          INNER_START_OFFSET_DEG +
+                          (idx + 1) * sectorSpan -
+                          INNER_SECTOR_GAP_DEG / 2;
+                        const isSelected = !isSearching && activeDomainId === domain.id;
+
+                        const sectorPath = describeAnnularSector(
+                          MOBILE_CX,
+                          MOBILE_CY,
+                          MOBILE_INNER_R_IN,
+                          MOBILE_INNER_R_OUT,
+                          startDeg,
+                          endDeg,
+                        );
+                        const outerEdgeArc = describeArc(
+                          MOBILE_CX,
+                          MOBILE_CY,
+                          MOBILE_INNER_R_OUT - 1.5,
+                          startDeg + 1,
+                          endDeg - 1,
+                        );
+                        const mid = sectorMidpoint(
+                          MOBILE_CX,
+                          MOBILE_CY,
+                          MOBILE_INNER_R_IN + 10,
+                          MOBILE_INNER_R_OUT - 4,
+                          startDeg,
+                          endDeg,
+                        );
+                        const powerPos = polarToCartesian(
+                          MOBILE_CX,
+                          MOBILE_CY,
+                          MOBILE_INNER_R_IN + 10,
+                          mid.midDeg,
+                        );
+
+                        const isLayerDomain = domain.id !== 'modules_tools';
+                        const stats = isLayerDomain
+                          ? countActiveLayersInDomain(
+                              activeLayers,
+                              domain.id as RadialLayerDomainId,
+                            )
+                          : { active: openModulesCount, total: panelModulesTotal };
+                        const allDomainOn = isLayerDomain && stats.active === stats.total;
+                        const anyDomainOn = stats.active > 0;
+
+                        return (
+                          <g
+                            key={domain.id}
+                            role="button"
+                            tabIndex={0}
+                            data-testid={`radial-domain-${domain.id}`}
+                            aria-label={`${domain.label} (${stats.active}/${stats.total})`}
+                            aria-pressed={isSelected}
+                            className="cursor-pointer focus:outline-none"
+                            onClick={() => {
+                              setSearchQuery('');
+                              setActiveDomainId(domain.id);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setSearchQuery('');
+                                setActiveDomainId(domain.id);
+                              }
+                            }}
+                          >
+                            <path
+                              d={sectorPath}
+                              fill={
+                                isSelected
+                                  ? hexToRgba(domain.accent, 0.2)
+                                  : OBSIDIAN_SURFACE
+                              }
+                              stroke={
+                                isSelected
+                                  ? hexToRgba(domain.accent, 0.85)
+                                  : HAIRLINE_INACTIVE
+                              }
+                              strokeWidth={isSelected ? 1.5 : 1}
+                            />
+                            {isSelected && (
+                              <path
+                                d={outerEdgeArc}
+                                fill="none"
+                                stroke={domain.accent}
+                                strokeWidth="2.5"
+                                strokeLinecap="round"
+                              />
+                            )}
+                            {isLayerDomain && (
+                              <g
+                                role="button"
+                                tabIndex={0}
+                                data-testid={`radial-domain-power-${domain.id}`}
+                                aria-label={`Toggle all ${domain.label} layers`}
+                                className="cursor-pointer focus:outline-none"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleDomainPower(domain.id as RadialLayerDomainId);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    handleToggleDomainPower(domain.id as RadialLayerDomainId);
+                                  }
+                                }}
+                              >
+                                <circle
+                                  cx={powerPos.x}
+                                  cy={powerPos.y}
+                                  r="8"
+                                  fill="transparent"
+                                />
+                                <circle
+                                  cx={powerPos.x}
+                                  cy={powerPos.y}
+                                  r="3.8"
+                                  fill={
+                                    allDomainOn
+                                      ? domain.accent
+                                      : anyDomainOn
+                                        ? hexToRgba(domain.accent, 0.35)
+                                        : OBSIDIAN_BG
+                                  }
+                                  stroke={
+                                    anyDomainOn
+                                      ? domain.accent
+                                      : 'rgba(255,255,255,0.28)'
+                                  }
+                                  strokeWidth="1.2"
+                                />
+                              </g>
+                            )}
+                            <text
+                              x={mid.x}
+                              y={mid.y - 4}
+                              textAnchor="middle"
+                              dominantBaseline="central"
+                              fill={isSelected ? '#F8FAFC' : '#CBD5E1'}
+                              fontSize="9.5"
+                              fontWeight="700"
+                              letterSpacing="0.06em"
+                              style={{
+                                fontFamily:
+                                  'var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, monospace',
+                                pointerEvents: 'none',
+                              }}
+                            >
+                              {domain.shortLabel}
+                            </text>
+                            <text
+                              x={mid.x}
+                              y={mid.y + 9}
+                              textAnchor="middle"
+                              dominantBaseline="central"
+                              fill={anyDomainOn ? domain.accent : '#6B7280'}
+                              fontSize="8.5"
+                              fontWeight="600"
+                              style={{
+                                fontFamily:
+                                  'var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, monospace',
+                                pointerEvents: 'none',
+                              }}
+                            >
+                              {stats.active}/{stats.total}
+                            </text>
+                          </g>
+                        );
+                      })}
+                    </g>
+                    <circle
+                      cx={MOBILE_CX}
+                      cy={MOBILE_CY}
+                      r={MOBILE_CORE_R}
+                      fill={OBSIDIAN_BG}
+                      stroke={hexToRgba(coreReadout.accent, 0.7)}
+                      strokeWidth="1.25"
+                    />
+                  </svg>
+
+                  {/* Mobile Center Core Readout */}
+                  <div
+                    data-testid="radial-center-core"
+                    className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[35%] h-[35%] rounded-full flex flex-col items-center justify-center px-1 text-center pointer-events-none"
+                  >
+                    <div
+                      className="text-[8px] font-mono font-bold tracking-[0.1em] uppercase truncate max-w-full"
+                      style={{ color: coreReadout.accent }}
+                    >
+                      {isSearching
+                        ? `${searchMatches.length} FOUND`
+                        : activeDomainMeta.shortLabel}
+                    </div>
+                    <div
+                      data-testid="radial-core-title"
+                      className="text-[10px] font-sans font-semibold text-zinc-100 leading-tight line-clamp-2 max-w-full mt-0.5"
+                    >
+                      {coreReadout.title}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Search + Presets Strip */}
+              <div className="shrink-0 px-3 py-2 bg-[#0C0E13]/80 border-b border-white/[0.08] flex flex-col gap-2">
+                <div className="relative w-full">
+                  <Search
+                    size={13}
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none"
+                  />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Filter 66 layers & tools..."
+                    aria-label="Filter radial layers and modules"
+                    data-testid="radial-search-input"
+                    className="w-full h-9 pl-8 pr-8 rounded-md text-[12px] font-mono text-zinc-100 placeholder:text-zinc-500 outline-none transition-colors"
+                    style={{
+                      backgroundColor: OBSIDIAN_BG,
+                      border: `1px solid ${
+                        isSearching ? hexToRgba('#06b6d4', 0.7) : 'rgba(255,255,255,0.12)'
+                      }`,
+                    }}
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Clear radial filter"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 flex items-center justify-center text-zinc-400 hover:text-white"
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
+
+                <div
+                  data-testid="radial-presets"
+                  className="flex items-center gap-1.5 overflow-x-auto styled-scrollbar pb-0.5"
+                >
+                  {RADIAL_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      data-testid={`radial-preset-${preset.id}`}
+                      onClick={() => handleApplyPreset(preset)}
+                      className="shrink-0 h-7 px-2.5 rounded text-[9.5px] font-mono font-semibold tracking-wider text-zinc-200 active:bg-cyan-500/20 transition-colors"
+                      style={{
+                        backgroundColor: OBSIDIAN_BG,
+                        border: '1px solid rgba(255,255,255,0.12)',
+                      }}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                  {!workspace.isMobile && (
+                    <button
+                      type="button"
+                      data-testid="radial-classic-dock-toggle"
+                      onClick={onToggleLeftDock}
+                      className="shrink-0 h-7 inline-flex items-center gap-1 px-2.5 rounded text-[9.5px] font-mono font-semibold tracking-wider transition-colors"
+                      style={{
+                        backgroundColor: leftDockOpen
+                          ? hexToRgba('#06b6d4', 0.16)
+                          : OBSIDIAN_BG,
+                        border: `1px solid ${
+                          leftDockOpen ? hexToRgba('#06b6d4', 0.65) : 'rgba(255,255,255,0.12)'
+                        }`,
+                        color: leftDockOpen ? '#67e8f9' : '#D1D5DB',
+                      }}
+                    >
+                      <PanelLeft size={10} />
+                      <span>{leftDockOpen ? 'HIDE DOCK' : 'CLASSIC DOCK'}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Domain Section Header + Batch Toggle */}
+              <div className="shrink-0 flex items-center justify-between gap-2 px-3 py-1.5 bg-[#07080B] border-b border-white/[0.06]">
+                <span
+                  className="text-[10px] font-mono font-bold tracking-[0.14em] uppercase truncate"
+                  style={{ color: isSearching ? '#06b6d4' : activeDomainMeta.accent }}
+                >
+                  {isSearching
+                    ? `${outerItems.length} MATCH${outerItems.length === 1 ? '' : 'ES'}`
+                    : activeDomainMeta.label}
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {!isSearching &&
+                    activeDomainId === 'air_space' &&
+                    onOpenSarAoiEditor && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onOpenSarAoiEditor();
+                          closeMenu();
+                        }}
+                        className="px-2 py-0.5 rounded text-[9px] font-mono tracking-wider text-cyan-300 border border-cyan-500/40 bg-cyan-950/40"
+                      >
+                        SAR AOIs
+                      </button>
+                    )}
+                  {!isSearching && activeDomainId !== 'modules_tools' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleToggleDomainPower(activeDomainId as RadialLayerDomainId)
+                      }
+                      className="px-2 py-0.5 rounded text-[9px] font-mono font-semibold tracking-wider text-zinc-300 border border-white/[0.12] bg-[#0C0E13] active:bg-white/[0.08]"
+                    >
+                      TOGGLE ALL
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Touch-Friendly 2-Column Layer / Module Grid */}
+              <div
+                data-testid="radial-outer-ring"
+                className="flex-1 min-h-[140px] overflow-y-auto styled-scrollbar p-2.5 grid grid-cols-2 gap-1.5 content-start bg-[#07080B]"
+              >
+                {outerItems.length === 0 ? (
+                  <div className="col-span-2 py-6 text-center text-[11px] font-mono text-zinc-500">
+                    No matching layers or modules
+                  </div>
+                ) : (
+                  outerItems.map((item) => {
+                    const keyId =
+                      item.kind === 'layer'
+                        ? `layer-${item.entry.key}`
+                        : `module-${item.entry.id}`;
+                    const statusTag =
+                      item.kind === 'layer'
+                        ? item.isActive
+                          ? 'ON'
+                          : 'OFF'
+                        : item.entry.kind === 'panel'
+                          ? item.isActive
+                            ? 'OPEN'
+                            : 'PANEL'
+                          : 'MODAL';
+                    const onActivate = () => {
+                      if (item.kind === 'layer') {
+                        handleToggleLayer(item.entry.key);
+                      } else {
+                        handleActivateModule(item.entry);
+                      }
+                    };
+                    return (
+                      <button
+                        key={keyId}
+                        type="button"
+                        data-testid={`radial-${keyId}`}
+                        aria-label={`${item.entry.label} (${item.entry.shortLabel})`}
+                        aria-pressed={item.isActive}
+                        onClick={onActivate}
+                        className="relative min-h-[50px] px-2.5 py-2 rounded-md text-left flex flex-col justify-between gap-1 transition-colors active:scale-[0.98]"
+                        style={{
+                          backgroundColor: item.isActive
+                            ? hexToRgba(item.accent, 0.14)
+                            : OBSIDIAN_SURFACE,
+                          border: `1px solid ${
+                            item.isActive
+                              ? hexToRgba(item.accent, 0.65)
+                              : 'rgba(255,255,255,0.09)'
+                          }`,
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-1.5 w-full">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{
+                              backgroundColor: item.isActive ? item.accent : OBSIDIAN_BG,
+                              border: `1px solid ${
+                                item.isActive ? item.accent : 'rgba(255,255,255,0.25)'
+                              }`,
+                            }}
+                          />
+                          <span
+                            className="text-[9px] font-mono font-bold tracking-[0.12em]"
+                            style={{
+                              color: item.isActive ? item.accent : 'rgba(156,163,175,0.65)',
+                            }}
+                          >
+                            {statusTag}
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-mono font-semibold text-zinc-100 leading-tight truncate w-full">
+                          {item.entry.label}
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          ) : (
+            /* ── DESKTOP / TABLET CONCENTRIC RADIAL WHEEL (>= 640px) ──────── */
+            <div className="relative z-10 flex flex-col items-center">
+              {/* Top-right compact close button */}
+              <button
+                type="button"
+                onClick={closeMenu}
+                aria-label="Close Radial Command Menu"
+                data-testid="radial-close-button"
+                className="absolute -top-1 -right-1 z-20 flex items-center gap-1 px-2 py-1 rounded text-[10px] font-mono tracking-wider text-zinc-300 hover:text-white transition-colors"
+                style={{
+                  backgroundColor: OBSIDIAN_SURFACE,
+                  border: '1px solid rgba(255,255,255,0.12)',
+                }}
+              >
+                <span>ESC</span>
+                <X size={12} />
+              </button>
+
+              <div
+                className="relative"
+                style={{ width: wheelSize, height: wheelSize }}
+              >
               <svg
                 viewBox={`0 0 ${VIEWBOX_SIZE} ${VIEWBOX_SIZE}`}
                 className="w-full h-full overflow-visible"
@@ -1021,7 +1524,10 @@ export function RadialCommandMenu({
               {/* ── CENTER OBSIDIAN CORE HTML OVERLAY ──────────────────── */}
               <div
                 data-testid="radial-center-core"
-                className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[188px] h-[188px] max-sm:scale-[0.82] rounded-full flex flex-col items-center justify-center px-3 py-2 text-center pointer-events-auto"
+                className="absolute left-1/2 top-1/2 w-[188px] h-[188px] rounded-full flex flex-col items-center justify-center px-3 py-2 text-center pointer-events-auto"
+                style={{
+                  transform: `translate(-50%, -50%) scale(${coreScale.toFixed(4)})`,
+                }}
               >
                 {/* Live domain / count eyebrow */}
                 <div
@@ -1163,6 +1669,7 @@ export function RadialCommandMenu({
               </span>
             </div>
           </div>
+          )}
         </div>
       )}
     </>

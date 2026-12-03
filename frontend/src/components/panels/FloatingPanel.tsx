@@ -380,9 +380,16 @@ export default function FloatingPanel({
       <div
         data-panel-id={id}
         data-panel-mode="mobile-sheet"
-        className="fixed left-0 right-0 z-[8700] flex flex-col bg-[#07080B]/96 backdrop-blur-md border-t border-white/[0.1] shadow-[0_-8px_32px_rgba(0,0,0,0.8)]"
-        style={{ bottom: MOBILE_BAR_HEIGHT, height: '58dvh', direction: 'ltr' }}
+        className="fixed left-0 right-0 z-[8700] flex flex-col bg-[#07080B]/97 backdrop-blur-md border-t border-white/[0.12] rounded-t-xl shadow-[0_-12px_40px_rgba(0,0,0,0.88)]"
+        style={{
+          bottom: `calc(${MOBILE_BAR_HEIGHT}px + env(safe-area-inset-bottom, 0px))`,
+          height: 'min(62dvh, calc(100dvh - var(--aither-cbar-h, 0px) - 108px))',
+          direction: 'ltr',
+        }}
       >
+        <div className="flex justify-center pt-1.5 pb-0.5 bg-[#0C0E13]/95 rounded-t-xl shrink-0">
+          <div className="w-9 h-1 rounded-full bg-white/15" aria-hidden />
+        </div>
         <div className="flex items-center gap-2 h-10 shrink-0 px-3 bg-[#0C0E13]/95 border-b border-white/[0.08]">
           <span className="w-1.5 h-1.5 rounded-full bg-cyan-400/80 shrink-0" aria-hidden />
           <span className="flex-1 min-w-0 truncate text-[11px] font-mono tracking-[0.2em] text-cyan-200/90 font-semibold">{title}</span>
@@ -390,7 +397,7 @@ export default function FloatingPanel({
             type="button"
             aria-label={`Close ${title}`}
             onClick={() => ws.setMobileActive(null)}
-            className="w-9 h-9 flex items-center justify-center text-white/55 hover:text-cyan-300 active:bg-white/[0.08]"
+            className="w-10 h-10 -mr-1.5 flex items-center justify-center rounded-md text-white/60 hover:text-cyan-300 active:bg-white/[0.08]"
           >
             <X size={18} />
           </button>

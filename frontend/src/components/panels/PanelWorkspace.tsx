@@ -64,6 +64,10 @@ export interface PanelWorkspaceValue {
   arrangeFloats: (kind: 'tile' | 'cascade') => number;
   /** Phone-width viewport: panels render one at a time as a bottom sheet. */
   isMobile: boolean;
+  /** Tablet / narrow split-screen desktop: only one side dock should stay open at once. */
+  isNarrowDesktop: boolean;
+  /** Rendered width of a dock column clamped safely to the current viewport. */
+  effectiveDockWidth: (side: DockSide) => number;
   /** Panel shown in the mobile sheet (null = map only). */
   mobileActive: string | null;
   setMobileActive: (id: string | null) => void;
@@ -71,6 +75,8 @@ export interface PanelWorkspaceValue {
 
 /** Below this width the docked/floating HUD cannot fit; use the mobile sheet. */
 export const MOBILE_BREAKPOINT = 768;
+/** Below this width two open side docks would collide over the globe. */
+export const NARROW_DESKTOP_BREAKPOINT = 1180;
 /** Height of the mobile panel tab bar; the sheet sits directly above it. */
 export const MOBILE_BAR_HEIGHT = 48;
 
@@ -210,10 +216,24 @@ export function PanelWorkspaceProvider({ children }: { children: React.ReactNode
   );
 
   const isMobile = hydrated && viewport.width < MOBILE_BREAKPOINT;
+  const isNarrowDesktop =
+    hydrated && viewport.width >= MOBILE_BREAKPOINT && viewport.width < NARROW_DESKTOP_BREAKPOINT;
+
+  const effectiveDockWidth = useCallback(
+    (side: DockSide): number => {
+      const configured = layout.docks[side].width;
+      const maxFraction = viewport.width < NARROW_DESKTOP_BREAKPOINT ? 0.44 : 0.48;
+      const cap = Math.max(260, Math.floor(viewport.width * maxFraction));
+      return Math.min(configured, cap);
+    },
+    [layout.docks, viewport.width],
+  );
 
   const value = useMemo<PanelWorkspaceValue>(
     () => ({
       isMobile,
+      isNarrowDesktop,
+      effectiveDockWidth,
       mobileActive,
       setMobileActive,
       layout,
@@ -233,6 +253,8 @@ export function PanelWorkspaceProvider({ children }: { children: React.ReactNode
     }),
     [
       isMobile,
+      isNarrowDesktop,
+      effectiveDockWidth,
       mobileActive,
       layout,
       viewport,
