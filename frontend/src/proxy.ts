@@ -19,10 +19,10 @@ const AGENT_LOOPBACK_ORIGINS = 'http://127.0.0.1:9001 http://127.0.0.1:8090 http
 function buildCsp(nonce: string, strictScripts = false): string {
   const isDev = process.env.NODE_ENV !== 'production';
   const scriptSrc = isDev
-    ? "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:"
+    ? "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://www.openaw.org"
     : strictScripts
-      ? `script-src 'self' 'nonce-${nonce}' blob:`
-      : "script-src 'self' 'unsafe-inline' blob:";
+      ? `script-src 'self' 'nonce-${nonce}' blob: https://www.openaw.org`
+      : "script-src 'self' 'unsafe-inline' blob: https://www.openaw.org";
   const directives = [
     "default-src 'self'",
     scriptSrc,
