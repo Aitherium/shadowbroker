@@ -58,6 +58,17 @@ body {
   font-family: var(--font-jetbrains-mono), var(--font-roboto-mono), 'Roboto Mono', monospace;
 }
 
+/* Pin Aitherium constellation v2-footer below the fixed full-viewport map shell.
+ * Without this, position:relative on a body whose only child is position:fixed
+ * places the footer at y=0 directly on top of the HUD header. */
+#aither-constellation-bar {
+  position: fixed !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  z-index: 8050 !important;
+}
+
 /* Global interactive cursor hints */
 button:not(:disabled),
 [role='button']:not([aria-disabled='true']),

@@ -633,8 +633,8 @@ function DashboardInner() {
   return (
     <>
       <main
-        className="fixed inset-x-0 bottom-0 w-full bg-[var(--bg-primary)] overflow-hidden font-sans"
-        style={{ top: 'var(--aither-cbar-h, 0px)' }}
+        className="app fixed inset-x-0 top-0 w-full bg-[var(--bg-primary)] overflow-hidden font-sans"
+        style={{ bottom: 'var(--aither-cbar-h, 0px)' }}
       >
         {/* MAPLIBRE WEBGL OVERLAY */}
         <ErrorBoundary name="Map">

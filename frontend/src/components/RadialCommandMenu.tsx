@@ -572,12 +572,12 @@ export function RadialCommandMenu({
           aria-modal="true"
           aria-label="Radial Command Menu"
           data-testid="radial-command-modal"
-          className={`fixed inset-x-0 bottom-0 z-[8900] flex flex-col items-center select-none ${
+          className={`fixed inset-x-0 top-0 z-[8900] flex flex-col items-center select-none ${
             isCompactWheel
               ? 'justify-end p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))]'
               : 'justify-center p-3'
           }`}
-          style={{ top: 'var(--aither-cbar-h, 0px)' }}
+          style={{ bottom: 'var(--aither-cbar-h, 0px)' }}
         >
           {/* Obsidian backdrop */}
           <div
@@ -834,7 +834,15 @@ export function RadialCommandMenu({
                     >
                       {isSearching
                         ? `${searchMatches.length} FOUND`
-                        : activeDomainMeta.shortLabel}
+                        : activeDomainId === 'modules_tools'
+                          ? `${openModulesCount}/${panelModulesTotal} OPEN`
+                          : (() => {
+                              const s = countActiveLayersInDomain(
+                                activeLayers,
+                                activeDomainId as RadialLayerDomainId,
+                              );
+                              return `${s.active}/${s.total} LIVE`;
+                            })()}
                     </div>
                     <div
                       data-testid="radial-core-title"
