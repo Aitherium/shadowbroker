@@ -16,8 +16,11 @@ import { AITHER_APP_ORIGIN, sanitizeAitherText } from '@/lib/aitherGeoPins';
 
 export const AITHER_WORLDS_DEFAULT_API_BASE = 'https://api.aitherium.com/api/worlds';
 export const AITHER_IDP_LOGIN_URL = 'https://idp.aitherium.com/login';
+export const OWNER_PRIVATE_WORLD_ENTITY_TYPE = 'aither_owner_private_world' as const;
+export const AITHER_WORLDS_REFRESH_EVENT = 'sb:aither-worlds-refresh';
 
 export type AitherWorldKind = 'workspace' | 'family';
+export type OwnerPrivatePinKind = 'workspace' | 'family' | 'hearth_twin';
 export type AitherWorldVisibility = 'public' | 'private' | 'invite_only' | 'family';
 
 export interface AitherWorldInvite {
@@ -40,7 +43,25 @@ export interface AitherWorldRecord {
   invite: AitherWorldInvite | null;
   lat: number | null;
   lng: number | null;
+  location_label: string | null;
   created_at: string | null;
+}
+
+export interface OwnerPrivatePin {
+  id: string;
+  slug: string;
+  name: string;
+  kind: OwnerPrivatePinKind;
+  visibility: AitherWorldVisibility;
+  lat: number;
+  lng: number;
+  location_label: string;
+  description: string;
+  relay_channel: string;
+  space_url: string;
+  openaw_url: string | null;
+  mood?: string;
+  status_line?: string;
 }
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
@@ -146,8 +167,12 @@ export function normalizeAitherWorldRecord(raw: unknown): AitherWorldRecord | nu
     sanitizeAitherText(r.relay_channel, 64) || (kind === 'family' ? `#family-${slug}` : `#${slug}`);
   const meta =
     r.metadata && typeof r.metadata === 'object' ? (r.metadata as Record<string, unknown>) : null;
-  const lat = finiteOrNull(r.lat ?? meta?.lat, -90, 90);
-  const lng = finiteOrNull(r.lng ?? meta?.lng, -180, 180);
+  const loc =
+    r.location && typeof r.location === 'object' ? (r.location as Record<string, unknown>) : null;
+  const lat = finiteOrNull(r.lat ?? loc?.lat ?? meta?.lat, -90, 90);
+  const lng = finiteOrNull(r.lng ?? loc?.lng ?? meta?.lng, -180, 180);
+  const locationLabel =
+    sanitizeAitherText(loc?.label ?? r.location_label ?? meta?.location_label, 96) || null;
 
   return {
     id: sanitizeAitherText(r.id || r.workspace_id, 80) || `${kind}:${slug}`,
@@ -163,6 +188,7 @@ export function normalizeAitherWorldRecord(raw: unknown): AitherWorldRecord | nu
     invite: extractAitherWorldInvite(r.invite),
     lat: lat !== null && lng !== null ? lat : null,
     lng: lat !== null && lng !== null ? lng : null,
+    location_label: locationLabel,
     created_at: typeof r.created_at === 'string' ? sanitizeAitherText(r.created_at, 48) : null,
   };
 }
@@ -187,4 +213,113 @@ export function extractAitherWorldList(payload: unknown): AitherWorldRecord[] {
     out.push(norm);
   }
   return out;
+}
+
+/**
+ * Extract owner-only geolocated Private Workspaces, Family Spaces, and Hearth/private twins
+ * strictly from an authenticated `GET /api/aither-worlds/mine` response payload.
+ * Never consumes public endpoints or public caches.
+ */
+export function extractOwnerPrivatePins(payload: unknown): OwnerPrivatePin[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const rec = payload as Record<string, unknown>;
+  const out: OwnerPrivatePin[] = [];
+  const seen = new Set<string>();
+
+  for (const world of extractAitherWorldList(payload)) {
+    if (world.lat === null || world.lng === null) continue;
+    const id = `owner-world:${world.kind}:${world.slug}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      slug: world.slug,
+      name: world.name,
+      kind: world.kind,
+      visibility: world.visibility,
+      lat: world.lat,
+      lng: world.lng,
+      location_label: world.location_label || `${world.lat.toFixed(3)}, ${world.lng.toFixed(3)}`,
+      description: world.description,
+      relay_channel: world.relay_channel,
+      space_url: world.space_url,
+      openaw_url: world.openaw_url,
+    });
+  }
+
+  const rawTwins: unknown[] = [];
+  if (Array.isArray(rec.private_twins)) rawTwins.push(...rec.private_twins);
+  if (Array.isArray(rec.hearth_twins)) rawTwins.push(...rec.hearth_twins);
+  if (Array.isArray(rec.twins)) rawTwins.push(...rec.twins);
+
+  for (const item of rawTwins) {
+    if (!item || typeof item !== 'object') continue;
+    const t = item as Record<string, unknown>;
+    const loc =
+      t.location && typeof t.location === 'object' ? (t.location as Record<string, unknown>) : null;
+    const lat = finiteOrNull(t.lat ?? loc?.lat, -90, 90);
+    const lng = finiteOrNull(t.lng ?? loc?.lng, -180, 180);
+    if (lat === null || lng === null) continue;
+    const rawSlug = sanitizeAitherText(t.handle || t.slug || t.id, 64)
+      .toLowerCase()
+      .replace(/^@+/, '');
+    if (!rawSlug) continue;
+    const id = `owner-hearth:${rawSlug}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const name = sanitizeAitherText(t.name || t.display_name, 80) || rawSlug;
+    const visRaw = typeof t.visibility === 'string' ? t.visibility.trim().toLowerCase() : '';
+    const visibility: AitherWorldVisibility =
+      visRaw === 'family' ? 'family' : 'private';
+    out.push({
+      id,
+      slug: rawSlug,
+      name,
+      kind: 'hearth_twin',
+      visibility,
+      lat,
+      lng,
+      location_label:
+        sanitizeAitherText(loc?.label || t.city || t.location_label, 96) || 'Hearth Private',
+      description: sanitizeAitherText(t.status_line || t.description, 200),
+      relay_channel: sanitizeAitherText(t.relay_channel, 64) || `#hearth-${rawSlug}`,
+      space_url: `${AITHER_APP_ORIGIN}/spaces/view/?h=${encodeURIComponent(rawSlug)}`,
+      openaw_url: safeHttpsUrl(t.openaw_url),
+      mood: sanitizeAitherText(t.mood, 32).toLowerCase() || 'calm',
+      status_line: sanitizeAitherText(t.status_line, 180) || undefined,
+    });
+  }
+
+  return out;
+}
+
+export function ownerPrivatePinsToGeoJSON(
+  pins: OwnerPrivatePin[],
+): GeoJSON.FeatureCollection<GeoJSON.Point> {
+  return {
+    type: 'FeatureCollection',
+    features: pins.map((pin) => ({
+      type: 'Feature',
+      geometry: {
+        type: 'Point',
+        coordinates: [pin.lng, pin.lat],
+      },
+      properties: {
+        id: pin.id,
+        type: OWNER_PRIVATE_WORLD_ENTITY_TYPE,
+        slug: pin.slug,
+        name: pin.name,
+        kind: pin.kind,
+        visibility: pin.visibility,
+        lat: pin.lat,
+        lng: pin.lng,
+      },
+    })),
+  };
+}
+
+export function emitAitherWorldsRefresh(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(AITHER_WORLDS_REFRESH_EVENT));
+  }
 }

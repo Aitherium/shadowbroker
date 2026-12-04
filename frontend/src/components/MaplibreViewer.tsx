@@ -25,7 +25,7 @@ import {
 } from '@/components/map/styles/mapStyles';
 import { useBasemapConfig } from '@/hooks/useBasemapConfig';
 import maplibregl from 'maplibre-gl';
-import { AlertTriangle, Radio, Activity, Play, Satellite, ExternalLink, Info, Crosshair, Compass, X } from 'lucide-react';
+import { AlertTriangle, Radio, Activity, Play, Satellite, ExternalLink, Info, Crosshair, Compass, Flag, Send, Users, X } from 'lucide-react';
 import WikiImage from '@/components/WikiImage';
 import FishingDestinationRoute from '@/components/map/FishingDestinationRoute';
 import { useTheme } from '@/lib/ThemeContext';
@@ -211,9 +211,21 @@ import {
   districtColor,
   dropTwinAtLocation,
   sanitizeNearbyCctvList,
+  sanitizeNearbyPoiList,
+  sendTwinCommand,
   type AitherGeoPin,
   type AitherNearbyCctv,
+  type AitherNearbyPoi,
 } from '@/lib/aitherGeoPins';
+import { useOwnerPrivateWorlds } from '@/components/map/hooks/useOwnerPrivateWorlds';
+import OwnerPrivateWorldsLayer, {
+  OwnerPrivateWorldPopupBody,
+  ownerPrivateWorldsInteractiveIds,
+} from '@/components/map/OwnerPrivateWorldsLayer';
+import {
+  OWNER_PRIVATE_WORLD_ENTITY_TYPE,
+  type OwnerPrivatePin,
+} from '@/lib/aitherWorlds';
 import { useCivicBoundaries } from '@/components/map/hooks/useCivicBoundaries';
 import CivicBoundaryLayers, { civicBoundaryInteractiveIds } from '@/components/map/CivicBoundaryLayers';
 import {
@@ -1320,11 +1332,75 @@ const MaplibreViewer = ({
   const twinTown = useTwinTown(activeLayers);
   const twinTownShow = { venues: !!activeLayers.twin_town, news: !!activeLayers.twin_town_news };
   const aitherGeoPins = useAitherGeoPins(!!activeLayers.aither_twins_spaces);
+  const ownerPrivateWorlds = useOwnerPrivateWorlds(!!activeLayers.aither_owner_private_worlds);
   const aitherDeepLinkFocusedRef = useRef(false);
   const [followedTwinHandle, setFollowedTwinHandle] = useState<string | null>(null);
+  const [followCmdInput, setFollowCmdInput] = useState('');
+  const [followCmdSending, setFollowCmdSending] = useState(false);
   const lastFollowedCoordRef = useRef<string | null>(null);
   const [rightClickMenu, setRightClickMenu] = useState<{ lat: number; lng: number } | null>(null);
   const [droppingTwin, setDroppingTwin] = useState(false);
+
+  const handleSelectOwnerPrivatePin = useCallback(
+    (pin: OwnerPrivatePin) => {
+      const map = mapRef.current?.getMap();
+      const curZoom = map?.getZoom() ?? mapZoom;
+      mapRef.current?.flyTo({
+        center: [pin.lng, pin.lat],
+        zoom: Math.max(curZoom, 11),
+        duration: 750,
+      });
+      onEntityClick?.({
+        id: pin.id,
+        type: OWNER_PRIVATE_WORLD_ENTITY_TYPE,
+        name: pin.name,
+        extra: pin as unknown as Record<string, unknown>,
+      });
+    },
+    [mapZoom, onEntityClick],
+  );
+
+  const executeSendTwinHere = useCallback(
+    async (handle: string, lat: number, lng: number) => {
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      setRightClickMenu(null);
+      const label = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+      const res = await sendTwinCommand({
+        handle,
+        instruction: `Walk to ${label}`,
+        target_lat: lat,
+        target_lng: lng,
+        target_label: label,
+      });
+      if (res.command) {
+        aitherGeoPins.applyLocalCommand(handle, res.command);
+      }
+    },
+    [aitherGeoPins],
+  );
+
+  const executeRendezvousTwins = useCallback(
+    async (handles: string[], lat: number, lng: number) => {
+      if (!handles.length || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      setRightClickMenu(null);
+      const label = `Rendezvous (${lat.toFixed(3)}, ${lng.toFixed(3)})`;
+      await Promise.all(
+        handles.map(async (handle) => {
+          const res = await sendTwinCommand({
+            handle,
+            instruction: `Rendezvous at ${label}`,
+            target_lat: lat,
+            target_lng: lng,
+            target_label: label,
+          });
+          if (res.command) {
+            aitherGeoPins.applyLocalCommand(handle, res.command);
+          }
+        }),
+      );
+    },
+    [aitherGeoPins],
+  );
 
   // Cancel Drop Agent crosshair mode on Escape
   useEffect(() => {
@@ -1369,8 +1445,9 @@ const MaplibreViewer = ({
         let elevation_m: number | null = null;
         let slope_deg: number | null = null;
         let nearby_cctv: AitherNearbyCctv[] = [];
+        let nearby_pois: AitherNearbyPoi[] = [];
 
-        // Best-effort fast Ground-Truth enrichment (real elevation, slope, street/city, nearest CCTV)
+        // Best-effort fast Ground-Truth enrichment (real elevation, slope, street/city, nearest CCTV, POIs)
         const controller = new AbortController();
         const timer = window.setTimeout(() => controller.abort(), 2500);
         try {
@@ -1383,11 +1460,13 @@ const MaplibreViewer = ({
               place?: { place_name?: string; city?: string; display_name?: string };
               terrain?: { elevation_m?: number | null; slope_deg?: number | null };
               cctv?: unknown;
+              pois?: unknown;
             };
             city = gt.place?.place_name || gt.place?.city || undefined;
             if (typeof gt.terrain?.elevation_m === 'number') elevation_m = gt.terrain.elevation_m;
             if (typeof gt.terrain?.slope_deg === 'number') slope_deg = gt.terrain.slope_deg;
             nearby_cctv = sanitizeNearbyCctvList(gt.cctv);
+            nearby_pois = sanitizeNearbyPoiList(gt.pois);
           }
         } catch {
           /* proceed fail-soft if ground-truth is slow */
@@ -1403,6 +1482,7 @@ const MaplibreViewer = ({
           elevation_m,
           slope_deg,
           nearby_cctv,
+          nearby_pois,
           returnOrigin: typeof window !== 'undefined' ? window.location.origin : undefined,
         });
 
@@ -2046,6 +2126,7 @@ const MaplibreViewer = ({
   ...civicBoundaryInteractiveIds(civicBoundaries),
   ...twinTownInteractiveIds(twinTown, twinTownShow),
   ...aitherGeoPinsInteractiveIds(aitherGeoPins, !!activeLayers.aither_twins_spaces),
+  ...ownerPrivateWorldsInteractiveIds(ownerPrivateWorlds, !!activeLayers.aither_owner_private_worlds),
   ].filter(Boolean) as string[];
 
   useEffect(() => {
@@ -2210,6 +2291,107 @@ const MaplibreViewer = ({
         </div>
       )}
 
+          {/* Floating Follow Twin HUD + Multi-Twin Switcher + Direct Command Bar */}
+      {followedTwinHandle &&
+        (() => {
+          const followedPin = aitherGeoPins.pins.find((p) => p.handle === followedTwinHandle);
+          if (!followedPin) return null;
+          const twinRoster = aitherGeoPins.pins.filter((p) => p.kind === 'twin');
+          return (
+            <div
+              data-testid="aither-follow-hud"
+              className="absolute bottom-14 left-1/2 -translate-x-1/2 z-[260] flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-md border border-cyan-500/50 bg-[#07080B]/95 backdrop-blur-md shadow-[0_12px_32px_rgba(0,0,0,0.88)] font-mono max-w-[min(92vw,760px)]"
+            >
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Crosshair className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
+                <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-cyan-200">
+                  FOLLOWING @{followedPin.handle}
+                </span>
+                {followedPin.active_command && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/45 text-[9px] text-amber-200 max-w-[160px] truncate">
+                    <Flag className="w-2.5 h-2.5 shrink-0" />
+                    {followedPin.active_command.target_label}
+                  </span>
+                )}
+              </div>
+
+              {twinRoster.length > 1 && (
+                <div className="flex items-center gap-1 overflow-x-auto max-w-[230px]">
+                  {twinRoster.slice(0, 6).map((t) => {
+                    const active = t.handle === followedTwinHandle;
+                    const accent = districtColor(t.district);
+                    return (
+                      <button
+                        key={t.handle}
+                        type="button"
+                        data-testid={`follow-switch-${t.handle}`}
+                        onClick={() => {
+                          setFollowedTwinHandle(t.handle);
+                          handleSelectAitherGeoPin(t);
+                        }}
+                        className="px-1.5 py-0.5 rounded text-[9px] font-semibold tracking-wider shrink-0 cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: active ? `${accent}26` : 'rgba(255,255,255,0.04)',
+                          border: `1px solid ${active ? accent : 'rgba(255,255,255,0.12)'}`,
+                          color: active ? '#FFFFFF' : '#CBD5E1',
+                        }}
+                      >
+                        @{t.handle}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <form
+                data-testid="follow-hud-command-form"
+                onSubmit={(ev) => {
+                  ev.preventDefault();
+                  const clean = followCmdInput.trim();
+                  if (!clean || followCmdSending) return;
+                  setFollowCmdSending(true);
+                  void sendTwinCommand({ handle: followedPin.handle, instruction: clean })
+                    .then((res) => {
+                      if (res.command) {
+                        aitherGeoPins.applyLocalCommand(followedPin.handle, res.command);
+                        setFollowCmdInput('');
+                      }
+                    })
+                    .finally(() => setFollowCmdSending(false));
+                }}
+                className="flex items-center gap-1 flex-1 min-w-[200px]"
+              >
+                <input
+                  type="text"
+                  data-testid="follow-hud-command-input"
+                  value={followCmdInput}
+                  onChange={(e) => setFollowCmdInput(e.target.value)}
+                  placeholder={`Command @${followedPin.handle}…`}
+                  maxLength={180}
+                  disabled={followCmdSending}
+                  className="flex-1 min-w-0 px-2 py-0.5 rounded bg-[#0C0E13] border border-white/[0.15] focus:border-cyan-400/70 focus:outline-none text-[10px] text-zinc-100 placeholder:text-zinc-500 font-sans"
+                />
+                <button
+                  type="submit"
+                  disabled={followCmdSending || !followCmdInput.trim()}
+                  className="px-2 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/50 text-cyan-100 text-[9.5px] font-bold uppercase cursor-pointer disabled:opacity-40"
+                >
+                  <Send className="w-3 h-3" />
+                </button>
+              </form>
+
+              <button
+                type="button"
+                onClick={() => setFollowedTwinHandle(null)}
+                aria-label="Stop following twin"
+                className="px-1.5 py-0.5 rounded text-[9px] text-zinc-400 hover:text-white border border-white/10 hover:border-white/25 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          );
+        })()}
+
       {/* Resolve optional CARTO config before first paint. Without a CARTO key,
           buildBasemapStyle uses the keyless OpenFreeMap style instead. */}
       {basemapConfigLoaded && (
@@ -2337,6 +2519,13 @@ const MaplibreViewer = ({
               const matched = aitherGeoPins.pins.find((p) => p.id === props.id);
               if (matched) {
                 handleSelectAitherGeoPin(matched);
+                return;
+              }
+            }
+            if (props.type === OWNER_PRIVATE_WORLD_ENTITY_TYPE) {
+              const matchedPrivate = ownerPrivateWorlds.pins.find((p) => p.id === props.id);
+              if (matchedPrivate) {
+                handleSelectOwnerPrivatePin(matchedPrivate);
                 return;
               }
             }
@@ -4299,6 +4488,18 @@ const MaplibreViewer = ({
           onSelectPin={handleSelectAitherGeoPin}
         />
 
+        {/* Authenticated owner-only Private Workspaces, Family Spaces & Hearth twins (0 pins when anonymous) */}
+        <OwnerPrivateWorldsLayer
+          state={ownerPrivateWorlds}
+          visible={!!activeLayers.aither_owner_private_worlds}
+          selectedPinId={
+            selectedEntity?.type === OWNER_PRIVATE_WORLD_ENTITY_TYPE
+              ? String(selectedEntity.id)
+              : null
+          }
+          onSelectPin={handleSelectOwnerPrivatePin}
+        />
+
         {/* AitherOS Civic Atlas — ALPR readers (source: AitherOS civic cache) */}
         <Source
           id="civic-alpr-source"
@@ -5945,79 +6146,129 @@ const MaplibreViewer = ({
             );
           })()}
 
-        {/* Right-click context menu: Drop Agent Here + Inspect Region Dossier */}
-        {rightClickMenu && (
-          <Popup
-            longitude={rightClickMenu.lng}
-            latitude={rightClickMenu.lat}
-            closeButton={false}
-            closeOnClick={false}
-            onClose={() => setRightClickMenu(null)}
-            className="threat-popup"
-            maxWidth="280px"
-          >
-            <div
-              data-testid="map-context-menu"
-              className="font-mono text-[10px] w-[248px] bg-[#07080B]/95 border border-white/15 rounded p-2.5 text-zinc-100 shadow-2xl space-y-2"
-            >
-              <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
-                <span className="text-[9.5px] font-bold tracking-[0.14em] uppercase text-cyan-300 flex items-center gap-1.5">
-                  <Crosshair className="w-3 h-3" />
-                  {rightClickMenu.lat.toFixed(4)}, {rightClickMenu.lng.toFixed(4)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setRightClickMenu(null)}
-                  className="text-zinc-500 hover:text-zinc-100 cursor-pointer"
-                  aria-label="Close context menu"
-                >
-                  ✕
-                </button>
-              </div>
-              <div>
-                <div className="text-[8.5px] tracking-[0.16em] uppercase text-zinc-400 mb-1.5">
-                  Drop Agent Here (Real 3D Terrain)
-                </div>
-                <div className="grid grid-cols-2 gap-1">
-                  {DROPPABLE_TWINS.map((twin) => {
-                    const accent = districtColor(twin.district);
-                    return (
-                      <button
-                        key={twin.handle}
-                        type="button"
-                        disabled={droppingTwin}
-                        data-testid={`ctx-drop-${twin.handle}`}
-                        onClick={() =>
-                          void executeAgentDrop(twin.handle, rightClickMenu.lat, rightClickMenu.lng)
-                        }
-                        className="flex items-center gap-1.5 px-2 py-1 rounded text-left text-[9.5px] font-semibold tracking-wider text-zinc-100 bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        <span
-                          className="w-1.5 h-1.5 rounded-full shrink-0"
-                          style={{ backgroundColor: accent }}
-                        />
-                        @{twin.handle}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              <button
-                type="button"
-                data-testid="ctx-inspect-dossier"
-                onClick={() => {
-                  const coords = rightClickMenu;
-                  setRightClickMenu(null);
-                  onRightClick?.(coords);
-                }}
-                className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-200 text-[9.5px] font-bold tracking-[0.14em] uppercase transition-colors cursor-pointer"
+        {/* Right-click context menu: Send Active Twin Here + Drop Agent Here + Inspect Region Dossier */}
+        {rightClickMenu &&
+          (() => {
+            const selectedTwinHandle =
+              followedTwinHandle ||
+              (selectedEntity?.type === AITHER_GEO_PIN_ENTITY_TYPE
+                ? (aitherGeoPins.pins.find((p) => p.id === selectedEntity.id && p.kind === 'twin')
+                    ?.handle ?? null)
+                : null);
+            const exploringHandles = aitherGeoPins.pins
+              .filter((p) => p.kind === 'twin' && p.exploring)
+              .map((p) => p.handle);
+
+            return (
+              <Popup
+                longitude={rightClickMenu.lng}
+                latitude={rightClickMenu.lat}
+                closeButton={false}
+                closeOnClick={false}
+                onClose={() => setRightClickMenu(null)}
+                className="threat-popup"
+                maxWidth="280px"
               >
-                <Compass className="w-3 h-3" />
-                Inspect Region Dossier
-              </button>
-            </div>
-          </Popup>
-        )}
+                <div
+                  data-testid="map-context-menu"
+                  className="font-mono text-[10px] w-[252px] bg-[#07080B]/95 border border-white/15 rounded p-2.5 text-zinc-100 shadow-2xl space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
+                    <span className="text-[9.5px] font-bold tracking-[0.14em] uppercase text-cyan-300 flex items-center gap-1.5">
+                      <Crosshair className="w-3 h-3" />
+                      {rightClickMenu.lat.toFixed(4)}, {rightClickMenu.lng.toFixed(4)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setRightClickMenu(null)}
+                      className="text-zinc-500 hover:text-zinc-100 cursor-pointer"
+                      aria-label="Close context menu"
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  {selectedTwinHandle && (
+                    <button
+                      type="button"
+                      data-testid="ctx-send-twin-here"
+                      onClick={() =>
+                        void executeSendTwinHere(
+                          selectedTwinHandle,
+                          rightClickMenu.lat,
+                          rightClickMenu.lng,
+                        )
+                      }
+                      className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/55 text-amber-100 text-[9.5px] font-bold tracking-[0.12em] uppercase transition-colors cursor-pointer"
+                    >
+                      <Flag className="w-3 h-3 text-amber-300" />
+                      Send @{selectedTwinHandle} Here
+                    </button>
+                  )}
+
+                  {exploringHandles.length >= 2 && (
+                    <button
+                      type="button"
+                      data-testid="ctx-rendezvous-twins"
+                      onClick={() =>
+                        void executeRendezvousTwins(
+                          exploringHandles,
+                          rightClickMenu.lat,
+                          rightClickMenu.lng,
+                        )
+                      }
+                      className="w-full flex items-center justify-center gap-1.5 py-1 px-2 rounded bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/45 text-violet-100 text-[9px] font-bold tracking-[0.1em] uppercase transition-colors cursor-pointer"
+                    >
+                      <Users className="w-3 h-3 text-violet-300" />
+                      Rendezvous {exploringHandles.length} Twins Here
+                    </button>
+                  )}
+
+                  <div>
+                    <div className="text-[8.5px] tracking-[0.16em] uppercase text-zinc-400 mb-1.5">
+                      Drop Agent Here (Real 3D Terrain)
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {DROPPABLE_TWINS.map((twin) => {
+                        const accent = districtColor(twin.district);
+                        return (
+                          <button
+                            key={twin.handle}
+                            type="button"
+                            disabled={droppingTwin}
+                            data-testid={`ctx-drop-${twin.handle}`}
+                            onClick={() =>
+                              void executeAgentDrop(twin.handle, rightClickMenu.lat, rightClickMenu.lng)
+                            }
+                            className="flex items-center gap-1.5 px-2 py-1 rounded text-left text-[9.5px] font-semibold tracking-wider text-zinc-100 bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: accent }}
+                            />
+                            @{twin.handle}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="ctx-inspect-dossier"
+                    onClick={() => {
+                      const coords = rightClickMenu;
+                      setRightClickMenu(null);
+                      onRightClick?.(coords);
+                    }}
+                    className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-200 text-[9.5px] font-bold tracking-[0.14em] uppercase transition-colors cursor-pointer"
+                  >
+                    <Compass className="w-3 h-3" />
+                    Inspect Region Dossier
+                  </button>
+                </div>
+              </Popup>
+            );
+          })()}
 
         {/* AitherOS Constellation Digital Twins & Spaces native map popup */}
         {selectedEntity?.type === AITHER_GEO_PIN_ENTITY_TYPE &&
@@ -6050,8 +6301,35 @@ const MaplibreViewer = ({
                   onToggleFollow={(handle) =>
                     setFollowedTwinHandle((prev) => (prev === handle ? null : handle))
                   }
+                  onCommandSent={aitherGeoPins.applyLocalCommand}
                   onClose={close}
                 />
+              </Popup>
+            );
+          })()}
+
+        {/* Authenticated Owner-Only Private / Family World & Hearth native popup */}
+        {selectedEntity?.type === OWNER_PRIVATE_WORLD_ENTITY_TYPE &&
+          ownerPrivateWorlds.authenticated &&
+          (() => {
+            const livePrivate =
+              ownerPrivateWorlds.pins.find((p) => p.id === selectedEntity.id) ??
+              ((selectedEntity.extra || null) as OwnerPrivatePin | null);
+            if (!livePrivate || !Number.isFinite(livePrivate.lat) || !Number.isFinite(livePrivate.lng)) {
+              return null;
+            }
+            const close = () => onEntityClick?.(null);
+            return (
+              <Popup
+                longitude={livePrivate.lng}
+                latitude={livePrivate.lat}
+                closeButton={false}
+                closeOnClick={false}
+                onClose={close}
+                className="threat-popup"
+                maxWidth="320px"
+              >
+                <OwnerPrivateWorldPopupBody pin={livePrivate} onClose={close} />
               </Popup>
             );
           })()}

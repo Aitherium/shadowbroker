@@ -734,6 +734,15 @@ export const RADIAL_LAYER_CATALOG: Record<keyof ActiveLayers, RadialLayerEntry> 
     source: 'AitherOS · Live SSE',
     keywords: ['aither', 'twins', 'spaces', 'darkmatter', 'town', 'agents', 'constellation', 'worlds'],
   },
+  aither_owner_private_worlds: {
+    key: 'aither_owner_private_worlds',
+    domain: 'civic_local',
+    shortLabel: 'PRIVATE',
+    label: 'My Private & Family Worlds',
+    description: 'Authenticated owner-only Private Workspaces, Family Spaces & Hearth twins on Earth',
+    source: 'AitherOS · Owner Auth',
+    keywords: ['private', 'family', 'hearth', 'workspaces', 'owner', 'worlds', 'aither'],
+  },
 };
 
 export const RADIAL_LAYERS: readonly RadialLayerEntry[] = Object.values(RADIAL_LAYER_CATALOG);

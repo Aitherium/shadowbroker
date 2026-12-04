@@ -17,6 +17,7 @@ import concurrent.futures
 import io
 import logging
 import math
+import os
 import sqlite3
 import threading
 import time
@@ -39,10 +40,13 @@ TERRARIUM_ZOOM = 14
 TERRARIUM_URL_TMPL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
+PHOTON_REVERSE_URL = "https://photon.komoot.io/reverse"
+WIKI_GEOSEARCH_URL = "https://en.wikipedia.org/w/api.php"
 
 _TERRARIUM_TILE_CACHE: TTLCache[tuple[int, int, int], Any] = TTLCache(maxsize=256, ttl=86400)
 _GEOCODE_CACHE: TTLCache[str, dict[str, Any]] = TTLCache(maxsize=1000, ttl=3600)
 _WEATHER_CACHE: TTLCache[str, dict[str, Any]] = TTLCache(maxsize=500, ttl=600)
+_POI_CACHE: TTLCache[str, list[dict[str, Any]]] = TTLCache(maxsize=600, ttl=600)
 _PACKET_CACHE: TTLCache[tuple[float, float, int, int], dict[str, Any]] = TTLCache(maxsize=512, ttl=15)
 
 _CACHE_LOCK = threading.Lock()
@@ -91,6 +95,7 @@ def clear_caches() -> None:
         _TERRARIUM_TILE_CACHE.clear()
         _GEOCODE_CACHE.clear()
         _WEATHER_CACHE.clear()
+        _POI_CACHE.clear()
         _PACKET_CACHE.clear()
     with _CCTV_INDEX_LOCK:
         _CCTV_INDEX_READY_PATHS.clear()
@@ -1153,6 +1158,188 @@ def slice_live_sensors(
 
 
 # ---------------------------------------------------------------------------
+# 6b. Nearby Named POIs & Landmarks (Photon OSM + Wikipedia GeoSearch, fail-soft)
+# ---------------------------------------------------------------------------
+
+
+def _fetch_photon_pois(lat: float, lng: float, radius_km: float = 1.5, limit: int = 8) -> list[dict[str, Any]]:
+    params = urlencode(
+        {
+            "lat": f"{lat:.6f}",
+            "lon": f"{lng:.6f}",
+            "limit": str(limit),
+            "radius": f"{max(0.2, min(5.0, radius_km)):.2f}",
+        }
+    )
+    url = f"{PHOTON_REVERSE_URL}?{params}"
+    headers = {"User-Agent": "AitherShadowBroker/1.0 (+https://shadowbroker.aitherium.com)"}
+    try:
+        resp = requests.get(url, timeout=(2.0, 3.0), headers=headers)
+        if resp.status_code != 200:
+            return []
+        payload = resp.json() or {}
+        features = payload.get("features") if isinstance(payload, dict) else None
+        if not isinstance(features, list):
+            return []
+        out: list[dict[str, Any]] = []
+        for feat in features:
+            if not isinstance(feat, dict):
+                continue
+            props = feat.get("properties") if isinstance(feat.get("properties"), dict) else {}
+            geom = feat.get("geometry") if isinstance(feat.get("geometry"), dict) else {}
+            coords = geom.get("coordinates") if isinstance(geom.get("coordinates"), list) else None
+            if not coords or len(coords) < 2:
+                continue
+            plng = _safe_float(coords[0])
+            plat = _safe_float(coords[1])
+            if plat is None or plng is None:
+                continue
+            name = str(props.get("name") or props.get("street") or "").strip()
+            if not name:
+                continue
+            category = str(props.get("osm_value") or props.get("osm_key") or props.get("type") or "place").strip()
+            dist_km = haversine_km(lat, lng, plat, plng)
+            brg = bearing_deg(lat, lng, plat, plng)
+            out.append(
+                {
+                    "name": name,
+                    "category": category,
+                    "street": str(props.get("street") or props.get("name") or "").strip() if props.get("type") == "street" else str(props.get("street") or "").strip(),
+                    "district": str(props.get("district") or props.get("locality") or "").strip(),
+                    "city": str(props.get("city") or "").strip(),
+                    "lat": round(plat, 6),
+                    "lng": round(plng, 6),
+                    "distance_m": int(round(dist_km * 1000.0)),
+                    "distance_km": round(dist_km, 3),
+                    "bearing_cardinal": compass_cardinal(brg),
+                    "source": "photon-osm",
+                }
+            )
+        return out
+    except Exception as exc:
+        logger.debug("Photon reverse POI lookup failed: %s", exc)
+        return []
+
+
+def _fetch_wikipedia_landmarks(lat: float, lng: float, radius_m: int = 1500, limit: int = 6) -> list[dict[str, Any]]:
+    params = urlencode(
+        {
+            "action": "query",
+            "list": "geosearch",
+            "gscoord": f"{lat:.6f}|{lng:.6f}",
+            "gsradius": str(max(100, min(10000, int(radius_m)))),
+            "gslimit": str(limit),
+            "format": "json",
+        }
+    )
+    url = f"{WIKI_GEOSEARCH_URL}?{params}"
+    headers = {"User-Agent": "AitherShadowBroker/1.0 (+https://shadowbroker.aitherium.com)"}
+    try:
+        resp = requests.get(url, timeout=(2.0, 3.0), headers=headers)
+        if resp.status_code != 200:
+            return []
+        payload = resp.json() or {}
+        hits = ((payload.get("query") or {}).get("geosearch")) if isinstance(payload, dict) else None
+        if not isinstance(hits, list):
+            return []
+        out: list[dict[str, Any]] = []
+        for hit in hits:
+            if not isinstance(hit, dict):
+                continue
+            title = str(hit.get("title") or "").strip()
+            plat = _safe_float(hit.get("lat"))
+            plng = _safe_float(hit.get("lon"))
+            if not title or plat is None or plng is None:
+                continue
+            dist_m = _safe_float(hit.get("dist"))
+            dist_km = (dist_m / 1000.0) if dist_m is not None else haversine_km(lat, lng, plat, plng)
+            brg = bearing_deg(lat, lng, plat, plng)
+            out.append(
+                {
+                    "name": title,
+                    "category": "landmark",
+                    "lat": round(plat, 6),
+                    "lng": round(plng, 6),
+                    "distance_m": int(round(dist_km * 1000.0)),
+                    "distance_km": round(dist_km, 3),
+                    "bearing_cardinal": compass_cardinal(brg),
+                    "source": "wikipedia",
+                }
+            )
+        return out
+    except Exception as exc:
+        logger.debug("Wikipedia geosearch failed: %s", exc)
+        return []
+
+
+def fetch_nearby_pois(
+    lat: float,
+    lng: float,
+    radius_m: int = 1500,
+    limit: int = 6,
+) -> list[dict[str, Any]]:
+    """Fetch nearby named streets, POIs, and Wikipedia landmarks (cached, Overpass-free)."""
+    cache_key = f"{round(lat, 3):.3f},{round(lng, 3):.3f}:{radius_m}:{limit}"
+    with _CACHE_LOCK:
+        cached = _POI_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    wiki_items = _fetch_wikipedia_landmarks(lat, lng, radius_m=radius_m, limit=limit)
+    photon_items = _fetch_photon_pois(lat, lng, radius_km=radius_m / 1000.0, limit=limit + 2)
+
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    # Prefer Wikipedia iconic landmarks first, then OSM/Photon streets & POIs, sorted by distance
+    for item in sorted([*wiki_items, *photon_items], key=lambda x: (x.get("distance_m", 999999), 0 if x.get("source") == "wikipedia" else 1)):
+        key = str(item.get("name") or "").strip().lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        merged.append(item)
+        if len(merged) >= limit:
+            break
+
+    if merged:
+        with _CACHE_LOCK:
+            _POI_CACHE[cache_key] = merged
+    return merged
+
+
+def get_maritime_status() -> dict[str, Any]:
+    """Honest AIS/AISHub upstream availability status (zero synthetic vessels)."""
+    ais_configured = False
+    ais_connected = False
+    proxy_spawns = 0
+    try:
+        from services import ais_stream
+
+        ais_configured = bool(getattr(ais_stream, "API_KEY", ""))
+        st = ais_stream.ais_proxy_status() or {}
+        ais_connected = bool(st.get("connected"))
+        proxy_spawns = int(st.get("proxy_spawn_count") or 0)
+    except Exception:
+        pass
+    aishub_configured = bool(os.environ.get("AISHUB_USERNAME", "").strip())
+    note = (
+        "Live AIS maritime stream active"
+        if ais_connected
+        else (
+            "AIS_API_KEY and AISHUB_USERNAME not configured; only tracked naval carriers are populated"
+            if not ais_configured and not aishub_configured
+            else "AIS configured but upstream stream currently disconnected"
+        )
+    )
+    return {
+        "ais_configured": ais_configured,
+        "aishub_configured": aishub_configured,
+        "ais_connected": ais_connected,
+        "proxy_spawn_count": proxy_spawns,
+        "note": note,
+    }
+
+
+# ---------------------------------------------------------------------------
 # 7. Combined Ground-Truth Packet Builder
 # ---------------------------------------------------------------------------
 
@@ -1175,13 +1362,15 @@ def build_ground_truth_packet(
 
     solar = compute_solar_position(lat, lng)
     sensors = slice_live_sensors(lat, lng, radius_km=radius)
+    maritime_status = get_maritime_status()
 
-    pool = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="gt_packet")
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=5, thread_name_prefix="gt_packet")
     try:
         elev_fut = pool.submit(sample_terrarium_elevation, lat, lng)
         geo_fut = pool.submit(reverse_geocode_street, lat, lng)
         wx_fut = pool.submit(fetch_point_weather, lat, lng)
         cctv_fut = pool.submit(query_nearest_cctv, lat, lng, radius, limit)
+        poi_fut = pool.submit(fetch_nearby_pois, lat, lng, 1500, 6)
 
         try:
             terrain = elev_fut.result(timeout=6.5)
@@ -1202,8 +1391,28 @@ def build_ground_truth_packet(
             cctv = cctv_fut.result(timeout=3.0)
         except Exception:
             cctv = []
+
+        try:
+            pois = poi_fut.result(timeout=3.5)
+        except Exception:
+            pois = []
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
+
+    # Enrich coarse offline reverse geocode with real Photon street/district when available
+    if isinstance(place, dict) and place.get("source") == "offline-rg" and pois:
+        photon_hit = next((p for p in pois if p.get("source") == "photon-osm"), None)
+        if photon_hit:
+            place = dict(place)
+            if not place.get("road") and photon_hit.get("street"):
+                place["road"] = photon_hit["street"]
+            if not place.get("neighbourhood") and photon_hit.get("district"):
+                place["neighbourhood"] = photon_hit["district"]
+            if photon_hit.get("city"):
+                place["city"] = photon_hit["city"]
+            if photon_hit.get("name"):
+                place["place_name"] = photon_hit["name"]
+            place["source"] = "photon-osm"
 
     packet = {
         "ok": True,
@@ -1217,6 +1426,9 @@ def build_ground_truth_packet(
         "weather": weather,
         "cctv": cctv,
         "cctv_count": len(cctv),
+        "pois": pois,
+        "poi_count": len(pois),
+        "maritime_status": maritime_status,
         "sensors": sensors,
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }

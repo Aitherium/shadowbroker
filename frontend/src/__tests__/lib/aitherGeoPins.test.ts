@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  AITHER_EXPLORE_BASE_URL,
   AITHER_EXPLORE_DROP_URL,
   AITHER_GEO_PIN_ENTITY_TYPE,
+  applyTwinCommandUpdate,
   applyTwinPresenceUpdate,
   applyTwinReactionUpdate,
   applyWorldPulseUpdate,
@@ -10,11 +12,18 @@ import {
   buildShadowBrokerReturnUrl,
   buildSpaceUrl,
   dropTwinAtLocation,
+  pinsToCommandRoutesGeoJSON,
+  pinsToCommandTargetsGeoJSON,
   pinsToGeoJSON,
   pinsToTrailsGeoJSON,
   sanitizeAitherGeoPinsPayload,
   sanitizeNearbyCctvList,
+  sendTwinCommand,
 } from '@/lib/aitherGeoPins';
+import {
+  extractOwnerPrivatePins,
+  ownerPrivatePinsToGeoJSON,
+} from '@/lib/aitherWorlds';
 import {
   applyMap3DTerrain,
   BUILDINGS_3D_LAYER_ID,
@@ -349,5 +358,112 @@ describe('aitherGeoPins sanitization & URL builders', () => {
       '/api/cctv/media?url=https%3A%2F%2Fcwwp2.dot.ca.gov%2Fcam.jpg',
     );
     expect(sanitizeNearbyCctvList([{ media_url: 'javascript:alert(1)' }])).toEqual([]);
+  });
+
+  it('merges twin.command SSE updates and builds dashed target route LineStrings & target points', async () => {
+    const { pins } = sanitizeAitherGeoPinsPayload({
+      pins: [
+        {
+          id: 'twin:aither',
+          handle: 'aither',
+          name: 'Aither',
+          kind: 'twin',
+          district: 'civic',
+          lat: 37.7749,
+          lng: -122.4194,
+          city: 'San Francisco',
+          mood: 'curious',
+          stage: 'live',
+          form: 'luminary',
+          status_line: 'Exploring SF',
+        },
+      ],
+    });
+
+    const commanded = applyTwinCommandUpdate(pins, {
+      handle: 'aither',
+      command_id: 'cmd-ggb-1',
+      instruction: 'Walk to Golden Gate Bridge',
+      target_lat: 37.8199,
+      target_lng: -122.4783,
+      target_label: 'Golden Gate Bridge',
+    });
+
+    expect(commanded[0].active_command?.target_label).toBe('Golden Gate Bridge');
+    const routes = pinsToCommandRoutesGeoJSON(commanded);
+    expect(routes.features).toHaveLength(1);
+    expect(routes.features[0].geometry.type).toBe('LineString');
+    expect(routes.features[0].geometry.coordinates).toEqual([
+      [-122.4194, 37.7749],
+      [-122.4783, 37.8199],
+    ]);
+
+    const targets = pinsToCommandTargetsGeoJSON(commanded);
+    expect(targets.features).toHaveLength(1);
+    expect(targets.features[0].geometry.coordinates).toEqual([-122.4783, 37.8199]);
+
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          active_command: {
+            command_id: 'cmd-ggb-2',
+            instruction: 'Walk to Coit Tower',
+            target_lat: 37.8024,
+            target_lng: -122.4058,
+            target_label: 'Coit Tower',
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+
+    const res = await sendTwinCommand({
+      handle: 'aither',
+      instruction: 'Walk to Coit Tower',
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${AITHER_EXPLORE_BASE_URL}/aither/command`,
+      expect.objectContaining({ method: 'POST' }),
+    );
+    expect(res.ok).toBe(true);
+    expect(res.command?.target_label).toBe('Coit Tower');
+    expect(res.command?.target_lat).toBeCloseTo(37.8024, 4);
+  });
+
+  it('extracts owner-only private worlds, family spaces, and Hearth twins strictly from /mine payload', () => {
+    const pins = extractOwnerPrivatePins({
+      worlds: [
+        {
+          slug: 'hearth-home',
+          name: 'Hearth Home',
+          kind: 'family',
+          visibility: 'family',
+          location: { lat: 37.76, lng: -122.43, label: 'Hearth SF' },
+        },
+        {
+          slug: 'ops-lab',
+          name: 'Ops Lab',
+          kind: 'workspace',
+          visibility: 'private',
+          lat: 37.78,
+          lng: -122.41,
+        },
+      ],
+      hearth_twins: [
+        {
+          handle: 'hearth-scout',
+          name: 'Hearth Scout',
+          lat: 37.761,
+          lng: -122.431,
+          city: 'Hearth Backyard',
+        },
+      ],
+    });
+    expect(pins).toHaveLength(3);
+    expect(pins.map((p) => p.kind)).toEqual(['family', 'workspace', 'hearth_twin']);
+    expect(pins[0].location_label).toBe('Hearth SF');
+    const fc = ownerPrivatePinsToGeoJSON(pins);
+    expect(fc.features).toHaveLength(3);
   });
 });

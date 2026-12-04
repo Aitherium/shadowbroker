@@ -2,8 +2,16 @@ import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AitherGeoPinPopupBody } from '@/components/map/AitherGeoPinsLayer';
+import OwnerPrivateWorldsLayer, {
+  OwnerPrivateWorldPopupBody,
+} from '@/components/map/OwnerPrivateWorldsLayer';
 import AitherWorldsDrawer from '@/components/AitherWorldsDrawer';
-import { applyTwinReactionUpdate, sanitizeAitherGeoPinsPayload } from '@/lib/aitherGeoPins';
+import {
+  applyTwinCommandUpdate,
+  applyTwinReactionUpdate,
+  sanitizeAitherGeoPinsPayload,
+} from '@/lib/aitherGeoPins';
+import { extractOwnerPrivatePins, ownerPrivatePinsToGeoJSON } from '@/lib/aitherWorlds';
 
 afterEach(() => {
   cleanup();
@@ -140,6 +148,131 @@ describe('AitherGeoPinPopupBody', () => {
     expect(cctv.textContent).toContain('1.2km');
     const img = cctv.querySelector('img');
     expect(img?.getAttribute('src')).toContain('/api/cctv/media?url=');
+  });
+
+  it('submits direct natural-language twin command and renders nearby POIs fallback when no CCTV exists', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          active_command: {
+            command_id: 'cmd-1',
+            instruction: 'Walk to Golden Gate Bridge',
+            target_lat: 37.8199,
+            target_lng: -122.4783,
+            target_label: 'Golden Gate Bridge',
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    const { pins } = sanitizeAitherGeoPinsPayload({
+      pins: [
+        {
+          id: 'twin:aither',
+          handle: 'aither',
+          name: 'Aither',
+          kind: 'twin',
+          district: 'civic',
+          lat: 47.3769,
+          lng: 8.5417,
+          city: 'Zurich',
+          mood: 'curious',
+          stage: 'live',
+          form: 'luminary',
+          status_line: 'Exploring Zurich',
+          pois: [
+            { name: 'Bahnhofbrücke', category: 'landmark', distance_km: 0.1 },
+            { name: 'Lindenhof', category: 'landmark', distance_km: 0.4 },
+          ],
+        },
+      ],
+    });
+    const commanded = applyTwinCommandUpdate(pins, {
+      handle: 'aither',
+      command_id: 'cmd-0',
+      instruction: 'Head to Lindenhof',
+      target_lat: 47.373,
+      target_lng: 8.541,
+      target_label: 'Lindenhof',
+    });
+
+    const onCommandSent = vi.fn();
+    render(
+      <AitherGeoPinPopupBody
+        pin={commanded[0]}
+        streamStatus="live"
+        onCommandSent={onCommandSent}
+      />,
+    );
+
+    expect(screen.getByTestId('aither-active-command').textContent).toContain('Lindenhof');
+    expect(screen.getByTestId('aither-nearby-pois').textContent).toContain('Bahnhofbrücke');
+
+    fireEvent.change(screen.getByTestId('aither-command-input'), {
+      target: { value: 'Walk to Golden Gate Bridge' },
+    });
+    fireEvent.submit(screen.getByTestId('aither-command-form'));
+
+    await waitFor(() => {
+      expect(onCommandSent).toHaveBeenCalledWith(
+        'aither',
+        expect.objectContaining({ target_label: 'Golden Gate Bridge' }),
+      );
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/aither/command'),
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
+});
+
+describe('OwnerPrivateWorldsLayer (fail-closed CP002)', () => {
+  it('renders ZERO DOM nodes when unauthenticated (401 fail-closed)', () => {
+    const pins = extractOwnerPrivatePins({
+      worlds: [
+        {
+          slug: 'hearth-home',
+          name: 'Hearth Home',
+          kind: 'family',
+          visibility: 'family',
+          lat: 37.76,
+          lng: -122.43,
+        },
+      ],
+    });
+    const { container } = render(
+      <OwnerPrivateWorldsLayer
+        state={{
+          authenticated: false,
+          pins,
+          geojson: ownerPrivatePinsToGeoJSON(pins),
+          loading: false,
+        }}
+        visible={true}
+        onSelectPin={vi.fn()}
+      />,
+    );
+    expect(container.innerHTML).toBe('');
+  });
+
+  it('renders OwnerPrivateWorldPopupBody with owner-only badge for authenticated family space', () => {
+    const [familyPin] = extractOwnerPrivatePins({
+      worlds: [
+        {
+          slug: 'hearth-home',
+          name: 'Hearth Home',
+          kind: 'family',
+          visibility: 'family',
+          location: { lat: 37.76, lng: -122.43, label: 'Hearth SF' },
+        },
+      ],
+    });
+    render(<OwnerPrivateWorldPopupBody pin={familyPin} />);
+    const popup = screen.getByTestId('owner-private-world-popup');
+    expect(popup.textContent).toContain('Hearth Home');
+    expect(popup.textContent).toContain('🏡 Family');
+    expect(popup.textContent).toContain('Owner-only');
   });
 });
 

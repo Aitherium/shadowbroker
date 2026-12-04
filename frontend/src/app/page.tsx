@@ -1439,6 +1439,13 @@ function DashboardInner() {
           open={worldsOpen}
           onOpenChange={setWorldsOpen}
           onFlyTo={(lat, lng, zoom) => setFlyToLocation({ lat, lng, zoom: zoom ?? 11, ts: Date.now() })}
+          showPrivateLayer={activeLayers.aither_owner_private_worlds}
+          onTogglePrivateLayer={() =>
+            setActiveLayers((prev) => ({
+              ...prev,
+              aither_owner_private_worlds: !prev.aither_owner_private_worlds,
+            }))
+          }
         />
 
         {/* BACKEND DISCONNECTED BANNER */}

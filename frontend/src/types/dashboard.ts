@@ -1399,6 +1399,8 @@ export interface ActiveLayers {
   twin_town_news: boolean;
   // AitherOS Constellation Digital Twins & Spaces (live Earth geo-pins + SSE presence)
   aither_twins_spaces: boolean;
+  // Authenticated owner-only Private Workspaces, Family Spaces & Hearth twins (fail-closed 401 -> 0 pins)
+  aither_owner_private_worlds: boolean;
 }
 
 export interface SelectedEntity {

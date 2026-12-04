@@ -16,13 +16,18 @@ import {
   AITHER_TOWN_STREAM_URL,
   AITHER_TWIN_DROPPED_EVENT,
   applyDroppedPinOptimistic,
+  applyLocalCommandOptimistic,
+  applyTwinCommandUpdate,
   applyTwinPresenceUpdate,
   applyTwinReactionUpdate,
   applyWorldPulseUpdate,
+  pinsToCommandRoutesGeoJSON,
+  pinsToCommandTargetsGeoJSON,
   pinsToGeoJSON,
   pinsToTrailsGeoJSON,
   sanitizeAitherGeoPinsPayload,
   setAitherGeoPinsCount,
+  type AitherActiveCommand,
   type AitherGeoPin,
 } from '@/lib/aitherGeoPins';
 
@@ -32,11 +37,14 @@ export interface AitherGeoPinsState {
   pins: AitherGeoPin[];
   geojson: GeoJSON.FeatureCollection<GeoJSON.Point>;
   trailsGeoJSON: GeoJSON.FeatureCollection<GeoJSON.LineString>;
+  commandRoutesGeoJSON: GeoJSON.FeatureCollection<GeoJSON.LineString>;
+  commandTargetsGeoJSON: GeoJSON.FeatureCollection<GeoJSON.Point>;
   loading: boolean;
   streamStatus: AitherStreamStatus;
   error: string | null;
   updatedAt: string | null;
   applyLocalDrop: (pin: AitherGeoPin) => void;
+  applyLocalCommand: (handle: string, command: AitherActiveCommand) => void;
 }
 
 const POLL_INTERVAL_MS = 60_000;
@@ -66,6 +74,10 @@ export function useAitherGeoPins(enabled: boolean): AitherGeoPinsState {
       setAitherGeoPinsCount(next.length);
       return next;
     });
+  }, []);
+
+  const applyLocalCommand = useCallback((handle: string, command: AitherActiveCommand) => {
+    setPins((prev) => applyLocalCommandOptimistic(prev, handle, command));
   }, []);
 
   useEffect(() => {
@@ -174,6 +186,17 @@ export function useAitherGeoPins(enabled: boolean): AitherGeoPinsState {
           }
         });
 
+        es.addEventListener('twin.command', (ev) => {
+          if (cancelled) return;
+          try {
+            const payload = JSON.parse((ev as MessageEvent<string>).data);
+            setStreamStatus('live');
+            setPins((prev) => applyTwinCommandUpdate(prev, payload));
+          } catch {
+            /* ignore malformed frame */
+          }
+        });
+
         es.addEventListener('world_pulse', (ev) => {
           if (cancelled) return;
           try {
@@ -221,6 +244,26 @@ export function useAitherGeoPins(enabled: boolean): AitherGeoPinsState {
     () => (pins.length ? pinsToTrailsGeoJSON(pins) : EMPTY_TRAILS_FC),
     [pins],
   );
+  const commandRoutesGeoJSON = useMemo(
+    () => (pins.length ? pinsToCommandRoutesGeoJSON(pins) : EMPTY_TRAILS_FC),
+    [pins],
+  );
+  const commandTargetsGeoJSON = useMemo(
+    () => (pins.length ? pinsToCommandTargetsGeoJSON(pins) : EMPTY_POINTS_FC),
+    [pins],
+  );
 
-  return { pins, geojson, trailsGeoJSON, loading, streamStatus, error, updatedAt, applyLocalDrop };
+  return {
+    pins,
+    geojson,
+    trailsGeoJSON,
+    commandRoutesGeoJSON,
+    commandTargetsGeoJSON,
+    loading,
+    streamStatus,
+    error,
+    updatedAt,
+    applyLocalDrop,
+    applyLocalCommand,
+  };
 }

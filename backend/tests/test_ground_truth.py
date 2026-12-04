@@ -162,6 +162,7 @@ def test_build_ground_truth_packet_fail_soft(monkeypatch):
     monkeypatch.setattr(gt, "reverse_geocode_street", lambda lat, lng: {"display_name": "Market St, San Francisco", "city": "San Francisco", "source": "nominatim-z18"})
     monkeypatch.setattr(gt, "fetch_point_weather", lambda lat, lng: (_ for _ in ()).throw(RuntimeError("upstream down")))
     monkeypatch.setattr(gt, "query_nearest_cctv", lambda lat, lng, r, l: [])
+    monkeypatch.setattr(gt, "fetch_nearby_pois", lambda lat, lng, r=1500, l=6: [])
     monkeypatch.setattr(gt, "slice_live_sensors", lambda lat, lng, radius_km=25.0: {"counts": {"flights": 0}, "flights": []})
 
     packet = gt.build_ground_truth_packet(37.7749, -122.4194)
@@ -170,4 +171,43 @@ def test_build_ground_truth_packet_fail_soft(monkeypatch):
     assert packet["slope_deg"] == 4.2
     assert packet["place"]["city"] == "San Francisco"
     assert packet["weather"]["available"] is False
+    assert packet["pois"] == []
+    assert packet["poi_count"] == 0
+    assert "ais_configured" in packet["maritime_status"]
     assert math.isfinite(packet["solar"]["solar_elevation_deg"])
+
+
+def test_fetch_nearby_pois_merges_dedups_and_promotes_photon_street(monkeypatch):
+    monkeypatch.setattr(
+        gt,
+        "_fetch_wikipedia_landmarks",
+        lambda lat, lng, radius_m=1500, limit=6: [
+            {"name": "Lindenhof", "category": "landmark", "lat": 47.373, "lng": 8.541, "distance_m": 420, "distance_km": 0.42, "bearing_cardinal": "S", "source": "wikipedia"},
+            {"name": "Bahnhofquai", "category": "landmark", "lat": 47.377, "lng": 8.542, "distance_m": 80, "distance_km": 0.08, "bearing_cardinal": "E", "source": "wikipedia"},
+        ],
+    )
+    monkeypatch.setattr(
+        gt,
+        "_fetch_photon_pois",
+        lambda lat, lng, radius_km=1.5, limit=8: [
+            {"name": "Bahnhofquai", "category": "tertiary", "street": "Bahnhofquai", "district": "Altstadt", "city": "Zürich", "lat": 47.377, "lng": 8.542, "distance_m": 80, "distance_km": 0.08, "bearing_cardinal": "E", "source": "photon-osm"},
+            {"name": "Central", "category": "tram_stop", "street": "Central", "district": "Altstadt", "city": "Zürich", "lat": 47.377, "lng": 8.544, "distance_m": 160, "distance_km": 0.16, "bearing_cardinal": "E", "source": "photon-osm"},
+        ],
+    )
+
+    pois = gt.fetch_nearby_pois(47.3769, 8.5417, radius_m=1500, limit=6)
+    assert [p["name"] for p in pois] == ["Bahnhofquai", "Central", "Lindenhof"]
+    assert pois[0]["source"] == "wikipedia"
+
+    # Verify packet enriches coarse offline-rg place with Photon street/district
+    monkeypatch.setattr(gt, "sample_terrarium_elevation", lambda lat, lng: {"available": True, "elevation_m": 410.5, "slope_deg": 2.1, "aspect_deg": 90.0, "terrain_class": "flat"})
+    monkeypatch.setattr(gt, "reverse_geocode_street", lambda lat, lng: {"display_name": "Zuerich, CH", "road": "", "neighbourhood": "", "city": "Zuerich", "place_name": "Zuerich", "source": "offline-rg"})
+    monkeypatch.setattr(gt, "fetch_point_weather", lambda lat, lng: {"available": True, "temperature_c": 6.0})
+    monkeypatch.setattr(gt, "query_nearest_cctv", lambda lat, lng, r, l: [])
+    monkeypatch.setattr(gt, "slice_live_sensors", lambda lat, lng, radius_km=25.0: {"counts": {"flights": 0}, "flights": []})
+
+    packet = gt.build_ground_truth_packet(47.3769, 8.5417)
+    assert packet["poi_count"] == 3
+    assert packet["place"]["source"] == "photon-osm"
+    assert packet["place"]["road"] == "Central"
+    assert packet["place"]["neighbourhood"] == "Altstadt"

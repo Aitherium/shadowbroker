@@ -24,8 +24,11 @@ import {
   Compass,
   Crosshair,
   ExternalLink,
+  Flag,
+  MapPin,
   MessageSquare,
   Mountain,
+  Send,
   Sparkles,
 } from 'lucide-react';
 import { API_BASE } from '@/lib/api';
@@ -39,8 +42,12 @@ import {
   pinMonogram,
   sanitizeAitherText,
   sanitizeNearbyCctvList,
+  sanitizeNearbyPoiList,
+  sendTwinCommand,
+  type AitherActiveCommand,
   type AitherGeoPin,
   type AitherNearbyCctv,
+  type AitherNearbyPoi,
 } from '@/lib/aitherGeoPins';
 import type { AitherGeoPinsState } from '@/components/map/hooks/useAitherGeoPins';
 
@@ -90,6 +97,7 @@ export default function AitherGeoPinsLayer({
 
   const showHandlePill = zoom >= 2.2;
   const hasTrails = state.trailsGeoJSON.features.length > 0;
+  const hasCommandRoutes = state.commandRoutesGeoJSON.features.length > 0;
 
   return (
     <>
@@ -120,6 +128,65 @@ export default function AitherGeoPinsLayer({
           />
         </Source>
       )}
+
+      {/* WebGL dashed target route LineStrings for active direct twin commands */}
+      {hasCommandRoutes && (
+        <Source
+          id="aither-command-routes-source"
+          type="geojson"
+          data={state.commandRoutesGeoJSON}
+        >
+          <Layer
+            id="aither-command-routes-glow"
+            type="line"
+            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+            paint={{
+              'line-color': '#f59e0b',
+              'line-width': 5,
+              'line-opacity': 0.22,
+              'line-blur': 2.5,
+            }}
+          />
+          <Layer
+            id="aither-command-routes-line"
+            type="line"
+            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+            paint={{
+              'line-color': '#fbbf24',
+              'line-width': 2.2,
+              'line-opacity': 0.95,
+              'line-dasharray': [3, 2],
+            }}
+          />
+        </Source>
+      )}
+
+      {/* Destination markers for active direct twin commands */}
+      {state.pins.map((pin) => {
+        const cmd = pin.active_command;
+        if (!cmd || cmd.target_lat === null || cmd.target_lng === null) return null;
+        return (
+          <Marker
+            key={`cmd-target-${pin.handle}`}
+            longitude={cmd.target_lng}
+            latitude={cmd.target_lat}
+            anchor="bottom"
+            style={{ zIndex: 115 }}
+          >
+            <div
+              data-testid={`aither-command-target-${pin.handle}`}
+              className="flex flex-col items-center pointer-events-none select-none font-mono"
+            >
+              <span className="px-1.5 py-0.5 rounded bg-[#07080B]/95 border border-amber-400/75 text-[8.5px] font-bold tracking-wider text-amber-200 whitespace-nowrap max-w-[165px] truncate shadow-lg">
+                @{pin.handle} → {cmd.target_label}
+              </span>
+              <span className="mt-0.5 flex items-center justify-center w-5 h-5 rounded-full bg-amber-500/20 border border-amber-400 text-amber-300 shadow-[0_0_12px_rgba(251,191,36,0.5)]">
+                <Flag size={10} />
+              </span>
+            </div>
+          </Marker>
+        );
+      })}
 
       {/* WebGL pulsing district halos & GL hit-targets */}
       <Source id="aither-geo-pins-source" type="geojson" data={state.geojson}>
@@ -339,9 +406,12 @@ export interface AitherGeoPinPopupBodyProps {
   following?: boolean;
   enableCctvLookup?: boolean;
   onToggleFollow?: (handle: string) => void;
+  onCommandSent?: (handle: string, command: AitherActiveCommand) => void;
   onClose?: () => void;
   onEnterDarkMatter?: (pin: AitherGeoPin, url: string) => void;
 }
+
+const CCTV_REFRESH_MS = 30_000;
 
 export function AitherGeoPinPopupBody({
   pin,
@@ -349,6 +419,7 @@ export function AitherGeoPinPopupBody({
   following = false,
   enableCctvLookup = false,
   onToggleFollow,
+  onCommandSent,
   onClose,
   onEnterDarkMatter,
 }: AitherGeoPinPopupBodyProps) {
@@ -367,23 +438,45 @@ export function AitherGeoPinPopupBody({
   const pinCctv = pin.reaction?.nearby_cctv?.length
     ? pin.reaction.nearby_cctv
     : pin.nearby_cctv ?? [];
+  const pinPois = pin.nearby_pois ?? [];
   const [fetchedCctv, setFetchedCctv] = useState<AitherNearbyCctv[]>([]);
+  const [fetchedPois, setFetchedPois] = useState<AitherNearbyPoi[]>([]);
   const [cctvImgFailed, setCctvImgFailed] = useState(false);
+  const [cctvTick, setCctvTick] = useState(0);
+
+  // Direct natural-language command form state
+  const [commandInput, setCommandInput] = useState('');
+  const [commandSending, setCommandSending] = useState(false);
+  const [commandFeedback, setCommandFeedback] = useState<string | null>(null);
 
   const primaryCctv = pinCctv[0] ?? fetchedCctv[0] ?? null;
-  const primaryCctvSrc = primaryCctv
+  const visiblePois = pinPois.length ? pinPois : fetchedPois;
+  const baseCctvSrc = primaryCctv
     ? primaryCctv.proxy_url.startsWith('/api/')
       ? `${API_BASE}${primaryCctv.proxy_url}`
       : primaryCctv.proxy_url
     : '';
+  const primaryCctvSrc =
+    baseCctvSrc && cctvTick > 0
+      ? `${baseCctvSrc}${baseCctvSrc.includes('?') ? '&' : '?'}_t=${cctvTick}`
+      : baseCctvSrc;
 
   useEffect(() => {
     setCctvImgFailed(false);
-  }, [primaryCctvSrc]);
+  }, [baseCctvSrc]);
 
-  // Lazy fail-soft nearest CCTV lookup on popup open when not already hydrated by drop/reaction
+  // 30s live cache-busted CCTV frame refresh while popup is open
   useEffect(() => {
-    if (!enableCctvLookup || pinCctv.length > 0 || isSpace) return;
+    if (!baseCctvSrc) return;
+    const id = window.setInterval(() => {
+      setCctvTick((t) => t + 1);
+    }, CCTV_REFRESH_MS);
+    return () => window.clearInterval(id);
+  }, [baseCctvSrc]);
+
+  // Lazy fail-soft Ground-Truth lookup (nearest CCTV + nearby named POIs/landmarks)
+  useEffect(() => {
+    if (!enableCctvLookup || (pinCctv.length > 0 && pinPois.length > 0) || isSpace) return;
     if (!Number.isFinite(pin.lat) || !Number.isFinite(pin.lng)) return;
     let cancelled = false;
     const controller = new AbortController();
@@ -395,8 +488,11 @@ export function AitherGeoPinPopupBody({
       .then((res) => (res.ok ? res.json() : null))
       .then((gt) => {
         if (cancelled || !gt || typeof gt !== 'object') return;
-        const cams = sanitizeNearbyCctvList((gt as { cctv?: unknown }).cctv);
+        const obj = gt as { cctv?: unknown; pois?: unknown };
+        const cams = sanitizeNearbyCctvList(obj.cctv);
         if (cams.length) setFetchedCctv(cams);
+        const pois = sanitizeNearbyPoiList(obj.pois);
+        if (pois.length) setFetchedPois(pois);
       })
       .catch(() => {
         /* fail-soft */
@@ -409,7 +505,30 @@ export function AitherGeoPinPopupBody({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [enableCctvLookup, pinCctv.length, isSpace, pin.lat, pin.lng]);
+  }, [enableCctvLookup, pinCctv.length, pinPois.length, isSpace, pin.lat, pin.lng]);
+
+  const handleCommandSubmit = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    const clean = commandInput.trim();
+    if (!clean || commandSending) return;
+    setCommandSending(true);
+    setCommandFeedback(null);
+    try {
+      const res = await sendTwinCommand({
+        handle: pin.handle,
+        instruction: clean,
+      });
+      if (res.command) {
+        onCommandSent?.(pin.handle, res.command);
+        setCommandInput('');
+        setCommandFeedback(`Dispatched → ${res.command.target_label}`);
+      } else {
+        setCommandFeedback(res.error || 'Unable to dispatch command');
+      }
+    } finally {
+      setCommandSending(false);
+    }
+  };
 
   const reactionThought = pin.reaction?.thought || pin.thought || '';
   const reactionSpoken = pin.reaction?.spoken_line || pin.spoken_line || '';
@@ -661,8 +780,58 @@ export function AitherGeoPinPopupBody({
         </div>
       )}
 
-      {/* Nearest Live ShadowBroker CCTV Preview */}
-      {primaryCctv && (
+      {/* Active Command Mission + Direct Natural-Language Command Input */}
+      {!isSpace && (
+        <div className="mb-2 space-y-1.5">
+          {pin.active_command && (
+            <div
+              data-testid="aither-active-command"
+              className="flex items-center gap-1.5 px-2 py-1 rounded bg-amber-500/12 border border-amber-400/45 text-[9.5px] text-amber-100"
+            >
+              <Flag size={10} className="text-amber-300 shrink-0" />
+              <span className="truncate font-semibold">
+                Mission: {pin.active_command.target_label || pin.active_command.instruction}
+              </span>
+            </div>
+          )}
+          <form
+            data-testid="aither-command-form"
+            onSubmit={(ev) => void handleCommandSubmit(ev)}
+            className="flex items-center gap-1"
+          >
+            <input
+              type="text"
+              data-testid="aither-command-input"
+              value={commandInput}
+              onChange={(e) => setCommandInput(e.target.value)}
+              placeholder={`Command @${pin.handle}… (Walk to Golden Gate Bridge)`}
+              maxLength={180}
+              disabled={commandSending}
+              className="flex-1 min-w-0 px-2 py-1 rounded bg-[#0C0E13] border border-white/[0.14] focus:border-cyan-400/70 focus:outline-none text-[10px] text-zinc-100 placeholder:text-zinc-500 font-sans"
+            />
+            <button
+              type="submit"
+              data-testid="aither-command-submit"
+              disabled={commandSending || !commandInput.trim()}
+              title={`Send command to @${pin.handle}`}
+              className="shrink-0 inline-flex items-center justify-center px-2 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/50 text-cyan-100 text-[9.5px] font-bold uppercase tracking-wider disabled:opacity-40 cursor-pointer"
+            >
+              <Send size={10} />
+            </button>
+          </form>
+          {commandFeedback && (
+            <div
+              data-testid="aither-command-feedback"
+              className="text-[9px] text-amber-200/90 truncate px-0.5"
+            >
+              {commandFeedback}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Nearest Live ShadowBroker CCTV Preview (30s auto-refresh) OR Nearby Named Landmarks Fallback */}
+      {primaryCctv ? (
         <div
           data-testid="aither-nearby-cctv"
           className="mb-2 rounded overflow-hidden bg-[#0C0E13] border border-white/[0.12]"
@@ -673,7 +842,8 @@ export function AitherGeoPinPopupBody({
               <span className="truncate">{primaryCctv.title}</span>
             </span>
             <span className="text-zinc-400 shrink-0 tabular-nums">
-              {primaryCctv.distance_km != null ? `${primaryCctv.distance_km.toFixed(1)}km` : 'CCTV'}
+              {primaryCctv.distance_km != null ? `${primaryCctv.distance_km.toFixed(1)}km · ` : ''}
+              LIVE 30s
             </span>
           </div>
           {!cctvImgFailed ? (
@@ -691,7 +861,28 @@ export function AitherGeoPinPopupBody({
             </div>
           )}
         </div>
-      )}
+      ) : visiblePois.length > 0 ? (
+        <div
+          data-testid="aither-nearby-pois"
+          className="mb-2 rounded bg-[#0C0E13] border border-white/[0.1] px-2 py-1.5"
+        >
+          <div className="flex items-center gap-1 text-[8px] font-bold uppercase tracking-[0.14em] text-zinc-400 mb-1">
+            <MapPin size={9} className="text-cyan-400 shrink-0" />
+            <span>NEARBY LANDMARKS & STREETS</span>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {visiblePois.slice(0, 4).map((poi) => (
+              <span
+                key={`${poi.name}-${poi.distance_km ?? ''}`}
+                className="px-1.5 py-0.5 rounded bg-[#07080B] border border-white/[0.08] text-[9px] text-zinc-200 truncate max-w-[140px]"
+              >
+                {poi.name}
+                {poi.distance_km != null ? ` · ${poi.distance_km.toFixed(1)}km` : ''}
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {/* Primary CTA: Enter Real DarkMatter 3D Terrain */}
       <a

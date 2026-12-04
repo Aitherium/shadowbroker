@@ -29,6 +29,7 @@ import {
 import { AITHER_APP_ORIGIN } from '@/lib/aitherGeoPins';
 import {
   AITHER_IDP_LOGIN_URL,
+  emitAitherWorldsRefresh,
   extractAitherWorldInvite,
   extractAitherWorldList,
   isValidWorldSlug,
@@ -44,6 +45,8 @@ export interface AitherWorldsDrawerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onFlyTo?: (lat: number, lng: number, zoom?: number) => void;
+  showPrivateLayer?: boolean;
+  onTogglePrivateLayer?: () => void;
 }
 
 export function AitherWorldsButton({
@@ -76,6 +79,8 @@ export default function AitherWorldsDrawer({
   open,
   onOpenChange,
   onFlyTo,
+  showPrivateLayer,
+  onTogglePrivateLayer,
 }: AitherWorldsDrawerProps) {
   const [worlds, setWorlds] = useState<AitherWorldRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -219,6 +224,7 @@ export default function AitherWorldsDrawer({
       setSlugTouched(false);
       setDescription('');
       setShowCreate(false);
+      emitAitherWorldsRefresh();
       void loadWorlds();
     } catch {
       setCreateError('Network error while provisioning world.');
@@ -411,6 +417,22 @@ export default function AitherWorldsDrawer({
           </div>
         </div>
         <div className="flex items-center gap-1 shrink-0">
+          {!unauthenticated && onTogglePrivateLayer && (
+            <button
+              type="button"
+              data-testid="aither-worlds-map-toggle"
+              onClick={onTogglePrivateLayer}
+              title="Toggle your private & family worlds on ShadowBroker Earth (visible only to you)"
+              className={`inline-flex items-center gap-1 px-1.5 py-1 rounded border text-[9px] font-bold tracking-wider uppercase transition-colors cursor-pointer ${
+                showPrivateLayer
+                  ? 'border-amber-400/70 bg-amber-950/50 text-amber-200'
+                  : 'border-white/[0.12] bg-[#07080B] text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <MapPin size={9} />
+              <span>{showPrivateLayer ? 'On Map' : 'Hidden'}</span>
+            </button>
+          )}
           {!unauthenticated && (
             <button
               type="button"
