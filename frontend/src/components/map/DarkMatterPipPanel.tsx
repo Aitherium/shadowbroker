@@ -12,13 +12,14 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, Maximize2, Minimize2, Sparkles, X } from 'lucide-react';
+import { ExternalLink, Home, Maximize2, Minimize2, Sparkles, X } from 'lucide-react';
 import {
   buildDarkMatterWorldUrl,
   districtColor,
   type AitherActiveCommand,
   type AitherGeoPin,
 } from '@/lib/aitherGeoPins';
+import { buildHearth3DUrl, type HearthSpatialSummary } from '@/lib/aitherHearth';
 
 export const DARKMATTER_TOWN_ORIGIN = 'https://town.aitherium.com';
 
@@ -44,7 +45,9 @@ export function parseDarkMatterPipMessage(
 }
 
 export interface DarkMatterPipPanelProps {
-  pin: AitherGeoPin;
+  mode?: 'twin' | 'hearth';
+  pin?: AitherGeoPin;
+  hearthSummary?: HearthSpatialSummary | null;
   lastCommand?: { handle: string; command: AitherActiveCommand; nonce: number } | null;
   onPoseFromPip?: (payload: Record<string, unknown>) => void;
   onReactionFromPip?: (payload: Record<string, unknown>) => void;
@@ -52,39 +55,48 @@ export interface DarkMatterPipPanelProps {
 }
 
 export default function DarkMatterPipPanel({
+  mode = 'twin',
   pin,
+  hearthSummary,
   lastCommand,
   onPoseFromPip,
   onReactionFromPip,
   onClose,
 }: DarkMatterPipPanelProps) {
+  const isHearth = mode === 'hearth' || !pin;
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [expanded, setExpanded] = useState(false);
   const initialPinRef = useRef(pin);
-  const lastTwinRef = useRef(pin.handle);
-  const lastCoordsRef = useRef(`${pin.lat.toFixed(4)},${pin.lng.toFixed(4)}`);
+  const lastTwinRef = useRef(pin?.handle ?? '');
+  const lastCoordsRef = useRef(pin ? `${pin.lat.toFixed(4)},${pin.lng.toFixed(4)}` : '');
   const lastCmdNonceRef = useRef<number>(0);
 
-  const accent = districtColor(pin.district);
+  const accent = isHearth ? '#f59e0b' : districtColor(pin.district);
   const returnOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
 
   const initialEmbedUrl = useMemo(
     () =>
-      buildDarkMatterWorldUrl(initialPinRef.current, {
-        explore: true,
-        embed: true,
-        returnOrigin,
-      }),
-    [returnOrigin],
+      isHearth
+        ? buildHearth3DUrl({ embed: true, returnOrigin })
+        : buildDarkMatterWorldUrl(initialPinRef.current!, {
+            explore: true,
+            embed: true,
+            returnOrigin,
+          }),
+    [isHearth, returnOrigin],
   );
 
   const fullTabUrl = useMemo(
-    () => buildDarkMatterWorldUrl(pin, { explore: true, returnOrigin }),
-    [pin, returnOrigin],
+    () =>
+      isHearth
+        ? buildHearth3DUrl({ returnOrigin })
+        : buildDarkMatterWorldUrl(pin!, { explore: true, returnOrigin }),
+    [isHearth, pin, returnOrigin],
   );
 
   // Inbound postMessage bridge (dm:pose / dm:reaction from town.aitherium.com)
   useEffect(() => {
+    if (isHearth) return;
     const onMessage = (ev: MessageEvent) => {
       const parsed = parseDarkMatterPipMessage(ev.origin, ev.data);
       if (!parsed) return;
@@ -96,10 +108,11 @@ export default function DarkMatterPipPanel({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [onPoseFromPip, onReactionFromPip]);
+  }, [isHearth, onPoseFromPip, onReactionFromPip]);
 
   // Outbound dm:selectTwin / dm:setCoords sync when twin or coordinates change
   useEffect(() => {
+    if (isHearth || !pin) return;
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
     if (pin.handle !== lastTwinRef.current) {
@@ -141,10 +154,11 @@ export default function DarkMatterPipPanel({
         /* ignore postMessage restriction */
       }
     }
-  }, [pin.handle, pin.lat, pin.lng, pin.city, pin.district]);
+  }, [isHearth, pin]);
 
   // Outbound dm:command sync when user dispatches a mission from ShadowBroker Earth
   useEffect(() => {
+    if (isHearth || !pin) return;
     if (!lastCommand || lastCommand.nonce === lastCmdNonceRef.current) return;
     if (lastCommand.handle !== pin.handle) return;
     lastCmdNonceRef.current = lastCommand.nonce;
@@ -166,11 +180,12 @@ export default function DarkMatterPipPanel({
     } catch {
       /* ignore postMessage restriction */
     }
-  }, [lastCommand, pin.handle]);
+  }, [isHearth, lastCommand, pin]);
 
   return (
     <div
       data-testid="darkmatter-pip-panel"
+      data-pip-mode={isHearth ? 'hearth' : 'twin'}
       className="fixed bottom-16 right-4 z-[8550] flex flex-col rounded-lg overflow-hidden bg-[#07080B]/95 backdrop-blur-md shadow-[0_20px_54px_rgba(0,0,0,0.92)] font-mono transition-all duration-200"
       style={{
         width: expanded ? 'min(52vw, 680px)' : 'min(92vw, 420px)',
@@ -183,13 +198,32 @@ export default function DarkMatterPipPanel({
         style={{ borderColor: `${accent}33` }}
       >
         <div className="flex items-center gap-1.5 min-w-0">
-          <Sparkles size={11} style={{ color: accent }} className="shrink-0" />
-          <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-zinc-100 truncate">
-            3D CAM · @{pin.handle}
-          </span>
-          <span className="text-[9px] text-zinc-400 truncate hidden sm:inline">
-            {pin.city || `${pin.lat.toFixed(3)}, ${pin.lng.toFixed(3)}`}
-          </span>
+          {isHearth ? (
+            <>
+              <Home size={11} style={{ color: accent }} className="shrink-0" />
+              <span
+                data-testid="hearth-pip-header"
+                className="text-[10px] font-bold tracking-[0.14em] uppercase text-amber-200 truncate"
+              >
+                3D HEARTH · {hearthSummary?.homeName || 'PRIVATE INTERIOR'}
+              </span>
+              {hearthSummary?.activeRoom && (
+                <span className="px-1 py-[0.5px] rounded bg-emerald-500/15 border border-emerald-400/40 text-[8.5px] text-emerald-200 truncate hidden sm:inline">
+                  {hearthSummary.activeRoom}
+                </span>
+              )}
+            </>
+          ) : (
+            <>
+              <Sparkles size={11} style={{ color: accent }} className="shrink-0" />
+              <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-zinc-100 truncate">
+                3D CAM · @{pin.handle}
+              </span>
+              <span className="text-[9px] text-zinc-400 truncate hidden sm:inline">
+                {pin.city || `${pin.lat.toFixed(3)}, ${pin.lng.toFixed(3)}`}
+              </span>
+            </>
+          )}
         </div>
         <div className="flex items-center gap-1 shrink-0">
           <a
@@ -197,7 +231,7 @@ export default function DarkMatterPipPanel({
             target="_blank"
             rel="noopener noreferrer"
             data-testid="darkmatter-pip-popout"
-            title="Open full-screen DarkMatter 3D World"
+            title={isHearth ? 'Open full-screen 3D Hearth Interior' : 'Open full-screen DarkMatter 3D World'}
             className="p-1 rounded text-zinc-400 hover:text-cyan-200 hover:bg-white/[0.06] transition-colors"
           >
             <ExternalLink size={11} />
@@ -215,7 +249,7 @@ export default function DarkMatterPipPanel({
             type="button"
             data-testid="darkmatter-pip-close"
             onClick={onClose}
-            aria-label="Close 3D Agent Cam PiP"
+            aria-label={isHearth ? 'Close 3D Hearth PiP' : 'Close 3D Agent Cam PiP'}
             className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
           >
             <X size={12} />
@@ -226,7 +260,7 @@ export default function DarkMatterPipPanel({
       <iframe
         ref={iframeRef}
         src={initialEmbedUrl}
-        title={`DarkMatter 3D Agent Cam — @${pin.handle}`}
+        title={isHearth ? 'Aither Hearth 3D Interior' : `DarkMatter 3D Agent Cam — @${pin.handle}`}
         allow="autoplay"
         data-testid="darkmatter-pip-iframe"
         className="w-full flex-1 border-0 bg-[#050608]"

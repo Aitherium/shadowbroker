@@ -9,8 +9,9 @@
 
 import React from 'react';
 import { Layer, Marker, Source } from 'react-map-gl/maplibre';
-import { Compass, ExternalLink, Home, Lock, MessageSquare, ShieldCheck } from 'lucide-react';
+import { Compass, ExternalLink, Home, Lock, MessageSquare, PictureInPicture2, ShieldCheck, Wifi } from 'lucide-react';
 import { AITHER_APP_ORIGIN } from '@/lib/aitherGeoPins';
+import { buildHearth3DUrl, type HearthSpatialSummary } from '@/lib/aitherHearth';
 import type { OwnerPrivatePin } from '@/lib/aitherWorlds';
 import type { OwnerPrivateWorldsState } from '@/components/map/hooks/useOwnerPrivateWorlds';
 
@@ -140,13 +141,24 @@ export default function OwnerPrivateWorldsLayer({
 
 export interface OwnerPrivateWorldPopupBodyProps {
   pin: OwnerPrivatePin;
+  hearthSummary?: HearthSpatialSummary | null;
+  onOpenHearthPip?: () => void;
   onClose?: () => void;
 }
 
-export function OwnerPrivateWorldPopupBody({ pin, onClose }: OwnerPrivateWorldPopupBodyProps) {
+export function OwnerPrivateWorldPopupBody({
+  pin,
+  hearthSummary,
+  onOpenHearthPip,
+  onClose,
+}: OwnerPrivateWorldPopupBodyProps) {
   const accent = pinAccent(pin.kind);
   const badge = pinBadge(pin.kind);
   const relayUrl = `${AITHER_APP_ORIGIN}/relay?channel=${encodeURIComponent(pin.relay_channel)}`;
+  const isHearthPin = pin.kind === 'family' || pin.kind === 'hearth_twin';
+  const hearth3dUrl = buildHearth3DUrl({
+    returnOrigin: typeof window !== 'undefined' ? window.location.origin : undefined,
+  });
 
   return (
     <div
@@ -207,6 +219,61 @@ export function OwnerPrivateWorldPopupBody({ pin, onClose }: OwnerPrivateWorldPo
           </span>
         </div>
       </div>
+
+      {/* Owner-Only Aither Hearth 3D Spatial & Wi-Fi Interior Bridge */}
+      {isHearthPin && (
+        <div
+          data-testid="owner-hearth-spatial-card"
+          className="mb-2 rounded bg-[#0C0E13] border border-amber-500/35 px-2 py-1.5 space-y-1.5"
+        >
+          <div className="flex items-center justify-between gap-1.5 text-[8.5px] uppercase tracking-[0.12em]">
+            <span className="inline-flex items-center gap-1 font-bold text-amber-300">
+              <Wifi size={9} />
+              <span>Hearth 3D Spatial</span>
+            </span>
+            {hearthSummary?.activeRoom && (
+              <span className="px-1 py-[0.5px] rounded bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 truncate max-w-[120px]">
+                Active: {hearthSummary.activeRoom}
+              </span>
+            )}
+          </div>
+          <div className="text-[9.5px] text-zinc-300 tabular-nums">
+            {hearthSummary ? (
+              <>
+                Rooms: <strong>{hearthSummary.roomCount}</strong> · Nest RTT APs:{' '}
+                <strong>{hearthSummary.rttAnchorCount}</strong> · Live Devices:{' '}
+                <strong>{hearthSummary.liveDeviceCount}</strong>
+              </>
+            ) : (
+              <span className="text-zinc-400">Owner-only 3D home interior &amp; Nest Wi-Fi RTT</span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <a
+              href={hearth3dUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="enter-hearth-3d-btn"
+              className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-[9.5px] font-bold tracking-wider uppercase text-amber-100 transition-colors"
+            >
+              <span>🏠 Enter 3D Hearth</span>
+              <ExternalLink size={9} />
+            </a>
+            {onOpenHearthPip && (
+              <button
+                type="button"
+                data-testid="open-hearth-3d-pip-btn"
+                onClick={onOpenHearthPip}
+                title="Open docked 3D Hearth Interior PiP inside ShadowBroker Earth"
+                className="shrink-0 inline-flex items-center gap-1 px-2 py-1.5 rounded bg-[#07080B] hover:border-amber-400/70 border border-white/[0.16] text-[9px] font-bold tracking-wider uppercase text-zinc-200 hover:text-amber-100 transition-colors cursor-pointer"
+              >
+                <PictureInPicture2 size={10} />
+                <span>3D Hearth PiP</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-1.5">
         <a

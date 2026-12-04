@@ -228,6 +228,10 @@ import {
   OWNER_PRIVATE_WORLD_ENTITY_TYPE,
   type OwnerPrivatePin,
 } from '@/lib/aitherWorlds';
+import {
+  AITHER_HEARTH_OPEN_PIP_EVENT,
+  type HearthSpatialSummary,
+} from '@/lib/aitherHearth';
 import { useCivicBoundaries } from '@/components/map/hooks/useCivicBoundaries';
 import CivicBoundaryLayers, { civicBoundaryInteractiveIds } from '@/components/map/CivicBoundaryLayers';
 import {
@@ -1365,6 +1369,21 @@ const MaplibreViewer = ({
   const aitherDeepLinkFocusedRef = useRef(false);
   const [followedTwinHandle, setFollowedTwinHandle] = useState<string | null>(null);
   const [pipTwinHandle, setPipTwinHandle] = useState<string | null>(null);
+  const [hearthPipOpen, setHearthPipOpen] = useState(false);
+  const [hearthPipSummary, setHearthPipSummary] = useState<HearthSpatialSummary | null>(null);
+
+  useEffect(() => {
+    const onOpenHearthPip = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ summary?: HearthSpatialSummary | null }>).detail;
+      setPipTwinHandle(null);
+      if (detail && 'summary' in detail) {
+        setHearthPipSummary(detail.summary ?? null);
+      }
+      setHearthPipOpen(true);
+    };
+    window.addEventListener(AITHER_HEARTH_OPEN_PIP_EVENT, onOpenHearthPip);
+    return () => window.removeEventListener(AITHER_HEARTH_OPEN_PIP_EVENT, onOpenHearthPip);
+  }, []);
   const [lastPipCommand, setLastPipCommand] = useState<{
     handle: string;
     command: AitherActiveCommand;
@@ -2521,9 +2540,10 @@ const MaplibreViewer = ({
               <button
                 type="button"
                 data-testid="follow-hud-pip-btn"
-                onClick={() =>
-                  setPipTwinHandle((cur) => (cur === followedPin.handle ? null : followedPin.handle))
-                }
+                onClick={() => {
+                  setHearthPipOpen(false);
+                  setPipTwinHandle((cur) => (cur === followedPin.handle ? null : followedPin.handle));
+                }}
                 title="Toggle live 3D Agent Cam PiP"
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider border cursor-pointer transition-colors ${
                   pipTwinHandle === followedPin.handle
@@ -6468,9 +6488,10 @@ const MaplibreViewer = ({
                   onToggleFollow={(handle) =>
                     setFollowedTwinHandle((prev) => (prev === handle ? null : handle))
                   }
-                  onOpenPip={(p) =>
-                    setPipTwinHandle((cur) => (cur === p.handle ? null : p.handle))
-                  }
+                  onOpenPip={(p) => {
+                    setHearthPipOpen(false);
+                    setPipTwinHandle((cur) => (cur === p.handle ? null : p.handle));
+                  }}
                   onCommandSent={handleCommandDispatched}
                   onCommandCancelled={aitherGeoPins.applyLocalCancelCommand}
                   onClose={close}
@@ -6500,7 +6521,16 @@ const MaplibreViewer = ({
                 className="threat-popup"
                 maxWidth="320px"
               >
-                <OwnerPrivateWorldPopupBody pin={livePrivate} onClose={close} />
+                <OwnerPrivateWorldPopupBody
+                  pin={livePrivate}
+                  hearthSummary={ownerPrivateWorlds.hearthSummary}
+                  onOpenHearthPip={() => {
+                    setPipTwinHandle(null);
+                    setHearthPipSummary(ownerPrivateWorlds.hearthSummary ?? null);
+                    setHearthPipOpen(true);
+                  }}
+                  onClose={close}
+                />
               </Popup>
             );
           })()}
@@ -7617,8 +7647,15 @@ const MaplibreViewer = ({
           </Marker>
         )}
 
-        {/* Inline docked live 3D DarkMatter Agent Cam PiP */}
-        {pipTwinHandle &&
+        {/* Inline docked live 3D DarkMatter Agent Cam PiP OR Owner-Only 3D Hearth Interior PiP */}
+        {hearthPipOpen ? (
+          <DarkMatterPipPanel
+            mode="hearth"
+            hearthSummary={ownerPrivateWorlds.hearthSummary ?? hearthPipSummary}
+            onClose={() => setHearthPipOpen(false)}
+          />
+        ) : (
+          pipTwinHandle &&
           (() => {
             const pipPin = aitherGeoPins.pins.find((p) => p.handle === pipTwinHandle);
             if (!pipPin) return null;
@@ -7631,7 +7668,8 @@ const MaplibreViewer = ({
                 onClose={() => setPipTwinHandle(null)}
               />
             );
-          })()}
+          })()
+        )}
 
         {/* SENTINEL-2 IMAGERY — fullscreen overlay modal */}
         {selectedEntity?.type === 'region_dossier' &&

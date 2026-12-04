@@ -1,0 +1,176 @@
+/**
+ * Aither Hearth 3D Spatial & Indoor RF Presence helpers and fail-closed proxy allowlist.
+ *
+ * Hard CP002 security invariants:
+ *  - Home floorplans, Nest Wifi 802.11mc RTT anchors, live indoor devices, and room presence
+ *    are STRICTLY owner-only — never fetched for anonymous visitors and never persisted to
+ *    localStorage or public caches.
+ *  - All mutating/read calls go through same-origin `/api/aither-hearth/*` with
+ *    `Cache-Control: no-store, private, max-age=0`.
+ */
+
+import { sanitizeAitherText } from '@/lib/aitherGeoPins';
+
+export const AITHER_HEARTH_UPSTREAM_BASE = 'https://api.aitherium.com/api/hearth/spatial';
+export const AITHER_HEARTH_PROXY_BASE = '/api/aither-hearth';
+export const AITHER_HEARTH_3D_BASE = 'https://town.aitherium.com/';
+export const AITHER_HEARTH_OPEN_PIP_EVENT = 'sb:aither-hearth-open-pip';
+
+export type HearthProxyMethod = 'GET' | 'PUT' | 'POST' | 'DELETE';
+
+export type HearthProxyResolution =
+  | {
+      ok: true;
+      upstreamPath: string;
+      method: HearthProxyMethod;
+    }
+  | { ok: false; status: number; detail: string };
+
+/** Strict path + verb allowlist for `/api/aither-hearth/[...path]`. */
+export function resolveAitherHearthProxyRequest(
+  method: string,
+  segments: string[] | undefined,
+): HearthProxyResolution {
+  const upper = method.toUpperCase();
+  const parts = (segments ?? []).map((s) => s.trim()).filter(Boolean);
+
+  if (parts.length === 1 && parts[0] === 'floorplan') {
+    if (upper === 'GET' || upper === 'PUT' || upper === 'DELETE') {
+      return { ok: true, upstreamPath: '/floorplan', method: upper };
+    }
+    return { ok: false, status: 405, detail: 'Method not allowed' };
+  }
+
+  if (parts.length === 1 && parts[0] === 'starter-layout') {
+    if (upper === 'POST') {
+      return { ok: true, upstreamPath: '/starter-layout', method: 'POST' };
+    }
+    return { ok: false, status: 405, detail: 'Method not allowed' };
+  }
+
+  if (parts.length === 2 && parts[0] === 'scan' && parts[1] === 'sample') {
+    if (upper === 'POST') {
+      return { ok: true, upstreamPath: '/scan/sample', method: 'POST' };
+    }
+    return { ok: false, status: 405, detail: 'Method not allowed' };
+  }
+
+  if (parts.length === 2 && parts[0] === 'presence' && parts[1] === 'tick') {
+    if (upper === 'POST') {
+      return { ok: true, upstreamPath: '/presence/tick', method: 'POST' };
+    }
+    return { ok: false, status: 405, detail: 'Method not allowed' };
+  }
+
+  if (parts.length === 1 && parts[0] === 'lan-presence') {
+    if (upper === 'POST') {
+      return { ok: true, upstreamPath: '/lan-presence', method: 'POST' };
+    }
+    return { ok: false, status: 405, detail: 'Method not allowed' };
+  }
+
+  if (parts.length === 2 && parts[0] === 'csi' && parts[1] === 'frame') {
+    if (upper === 'POST') {
+      return { ok: true, upstreamPath: '/csi/frame', method: 'POST' };
+    }
+    return { ok: false, status: 405, detail: 'Method not allowed' };
+  }
+
+  return { ok: false, status: 404, detail: 'Unknown Aither Hearth route' };
+}
+
+export interface HearthSpatialSummary {
+  homeName: string;
+  roomCount: number;
+  apAnchorCount: number;
+  rttAnchorCount: number;
+  liveDeviceCount: number;
+  activeRoom: string | null;
+  sampleCount: number;
+  updatedAt: string | null;
+}
+
+function nonNegInt(v: unknown, fallback = 0): number {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return Math.floor(n);
+}
+
+/**
+ * Extract compact, sanitized Hearth 3D Spatial status metrics from Genesis
+ * `GET /api/hearth/spatial/floorplan`. Returns null if payload is invalid.
+ */
+export function extractHearthSpatialSummary(raw: unknown): HearthSpatialSummary | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const rooms = Array.isArray(obj.rooms) ? obj.rooms : [];
+  const apAnchors = Array.isArray(obj.ap_anchors) ? obj.ap_anchors : [];
+  const liveDevices = Array.isArray(obj.live_devices) ? obj.live_devices : [];
+
+  const rttFromAnchors = apAnchors.filter(
+    (ap) => ap && typeof ap === 'object' && Boolean((ap as Record<string, unknown>).supports_rtt),
+  ).length;
+  const rttAnchorCount =
+    obj.rtt_anchor_count !== undefined
+      ? nonNegInt(obj.rtt_anchor_count, rttFromAnchors)
+      : rttFromAnchors;
+
+  let activeRoom: string | null = null;
+  if (obj.aither_indoor && typeof obj.aither_indoor === 'object') {
+    const indoor = obj.aither_indoor as Record<string, unknown>;
+    const candidate = sanitizeAitherText(indoor.room_name ?? indoor.room, 64);
+    if (candidate) activeRoom = candidate;
+  }
+  if (!activeRoom) {
+    for (const dev of liveDevices) {
+      if (!dev || typeof dev !== 'object') continue;
+      const candidate = sanitizeAitherText((dev as Record<string, unknown>).room_name, 64);
+      if (candidate) {
+        activeRoom = candidate;
+        break;
+      }
+    }
+  }
+
+  return {
+    homeName: sanitizeAitherText(obj.home_name, 64) || 'Aither Hearth',
+    roomCount: rooms.length,
+    apAnchorCount: apAnchors.length,
+    rttAnchorCount,
+    liveDeviceCount: liveDevices.length,
+    activeRoom,
+    sampleCount: nonNegInt(obj.sample_count, 0),
+    updatedAt: typeof obj.updated_at === 'string' ? obj.updated_at : null,
+  };
+}
+
+/** Build canonical DarkMatter 3D Hearth Interior URL (`https://town.aitherium.com/?mode=hearth`). */
+export function buildHearth3DUrl(options?: { embed?: boolean; returnOrigin?: string }): string {
+  const url = new URL(AITHER_HEARTH_3D_BASE);
+  url.searchParams.set('mode', 'hearth');
+  if (options?.embed) {
+    url.searchParams.set('embed', '1');
+  }
+  if (options?.returnOrigin) {
+    try {
+      const parsed = new URL(options.returnOrigin);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        url.searchParams.set('return', `${parsed.origin}/`);
+      }
+    } catch {
+      /* ignore invalid origin */
+    }
+  }
+  return url.toString();
+}
+
+/** Notify mounted MaplibreViewer to open the docked DarkMatter 3D Hearth Interior PiP. */
+export function emitOpenHearthPip(summary?: HearthSpatialSummary | null): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent<{ summary: HearthSpatialSummary | null }>(AITHER_HEARTH_OPEN_PIP_EVENT, {
+        detail: { summary: summary ?? null },
+      }),
+    );
+  }
+}

@@ -5,6 +5,7 @@ import { AitherGeoPinPopupBody } from '@/components/map/AitherGeoPinsLayer';
 import OwnerPrivateWorldsLayer, {
   OwnerPrivateWorldPopupBody,
 } from '@/components/map/OwnerPrivateWorldsLayer';
+import DarkMatterPipPanel from '@/components/map/DarkMatterPipPanel';
 import AitherWorldsDrawer from '@/components/AitherWorldsDrawer';
 import {
   applyTwinCommandUpdate,
@@ -376,7 +377,7 @@ describe('OwnerPrivateWorldsLayer (fail-closed CP002)', () => {
     expect(container.innerHTML).toBe('');
   });
 
-  it('renders OwnerPrivateWorldPopupBody with owner-only badge for authenticated family space', () => {
+  it('renders OwnerPrivateWorldPopupBody with owner-only badge and Hearth 3D Spatial bridge for authenticated family space', () => {
     const [familyPin] = extractOwnerPrivatePins({
       worlds: [
         {
@@ -388,17 +389,69 @@ describe('OwnerPrivateWorldsLayer (fail-closed CP002)', () => {
         },
       ],
     });
-    render(<OwnerPrivateWorldPopupBody pin={familyPin} />);
+    const onOpenHearthPip = vi.fn();
+    render(
+      <OwnerPrivateWorldPopupBody
+        pin={familyPin}
+        hearthSummary={{
+          homeName: 'Hearth Home',
+          roomCount: 4,
+          apAnchorCount: 3,
+          rttAnchorCount: 3,
+          liveDeviceCount: 2,
+          activeRoom: 'Office',
+          sampleCount: 18,
+          updatedAt: '2026-12-04T08:00:00Z',
+        }}
+        onOpenHearthPip={onOpenHearthPip}
+      />,
+    );
     const popup = screen.getByTestId('owner-private-world-popup');
     expect(popup.textContent).toContain('Hearth Home');
     expect(popup.textContent).toContain('🏡 Family');
     expect(popup.textContent).toContain('Owner-only');
+
+    const spatial = screen.getByTestId('owner-hearth-spatial-card');
+    expect(spatial.textContent).toContain('Rooms: 4');
+    expect(spatial.textContent).toContain('Nest RTT APs: 3');
+    expect(spatial.textContent).toContain('Live Devices: 2');
+    expect(spatial.textContent).toContain('Active: Office');
+
+    const enterHearth = screen.getByTestId('enter-hearth-3d-btn') as HTMLAnchorElement;
+    expect(enterHearth.href).toMatch(/^https:\/\/town\.aitherium\.com\/\?mode=hearth/);
+    fireEvent.click(screen.getByTestId('open-hearth-3d-pip-btn'));
+    expect(onOpenHearthPip).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders DarkMatterPipPanel in mode="hearth" embedding town.aitherium.com/?mode=hearth&embed=1', () => {
+    render(
+      <DarkMatterPipPanel
+        mode="hearth"
+        hearthSummary={{
+          homeName: 'Hearth Home',
+          roomCount: 4,
+          apAnchorCount: 3,
+          rttAnchorCount: 3,
+          liveDeviceCount: 2,
+          activeRoom: 'Office',
+          sampleCount: 18,
+          updatedAt: null,
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('hearth-pip-header').textContent).toContain('3D HEARTH');
+    const iframe = screen.getByTestId('darkmatter-pip-iframe') as HTMLIFrameElement;
+    expect(iframe.src).toContain('https://town.aitherium.com/?mode=hearth&embed=1');
+    const popout = screen.getByTestId('darkmatter-pip-popout') as HTMLAnchorElement;
+    expect(popout.href).toContain('https://town.aitherium.com/?mode=hearth');
+    expect(popout.href).not.toContain('embed=1');
   });
 });
 
 describe('AitherWorldsDrawer', () => {
-  it('fails closed with Aitherium ID sign-in prompt when /api/aither-worlds/mine returns 401', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+  it('fails closed with Aitherium ID sign-in prompt, ZERO /api/aither-hearth calls, and ZERO Hearth 3D buttons when /api/aither-worlds/mine returns 401', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(JSON.stringify({ detail: 'Authentication required' }), { status: 401 }),
     );
 
@@ -410,13 +463,18 @@ describe('AitherWorldsDrawer', () => {
     expect(screen.getByTestId('aither-worlds-unauth').textContent).toContain(
       'Sign in with Aitherium ID',
     );
+    expect(screen.queryByTestId('drawer-hearth-spatial-card')).toBeNull();
+    expect(screen.queryByTestId('drawer-enter-hearth-3d-btn')).toBeNull();
+    expect(screen.queryByTestId('drawer-open-hearth-3d-pip-btn')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toBe('/api/aither-worlds/mine');
   });
 
-  it('lists private workspaces & family spaces and hard-locks family creation private', async () => {
-    const fetchMock = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(
-        new Response(
+  it('lists private workspaces & family spaces, renders owner Hearth 3D Spatial card, and hard-locks family creation private', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/aither-worlds/mine') {
+        return new Response(
           JSON.stringify({
             ok: true,
             worlds: [
@@ -439,10 +497,30 @@ describe('AitherWorldsDrawer', () => {
             ],
           }),
           { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
+        );
+      }
+      if (url === '/api/aither-hearth/floorplan') {
+        return new Response(
+          JSON.stringify({
+            home_name: 'Hearth Home',
+            rooms: [{ room_id: 'r1' }, { room_id: 'r2' }, { room_id: 'r3' }, { room_id: 'r4' }],
+            ap_anchors: [
+              { bssid_hash: 'a1', supports_rtt: true },
+              { bssid_hash: 'a2', supports_rtt: true },
+              { bssid_hash: 'a3', supports_rtt: true },
+            ],
+            live_devices: [
+              { device_id: 'pixel', room_name: 'Office' },
+              { device_id: 'watch', room_name: 'Office' },
+            ],
+            aither_indoor: { room_name: 'Office' },
+            rtt_anchor_count: 3,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/aither-worlds/create' && init?.method === 'POST') {
+        return new Response(
           JSON.stringify({
             ok: true,
             world: {
@@ -455,16 +533,50 @@ describe('AitherWorldsDrawer', () => {
             },
           }),
           { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, worlds: [] }), { status: 200 }));
+        );
+      }
+      return new Response(JSON.stringify({ detail: 'not found' }), { status: 404 });
+    });
 
-    render(<AitherWorldsDrawer open={true} onOpenChange={vi.fn()} />);
+    const onOpenHearthPip = vi.fn();
+    const onOpenChange = vi.fn();
+    render(
+      <AitherWorldsDrawer
+        open={true}
+        onOpenChange={onOpenChange}
+        onOpenHearthPip={onOpenHearthPip}
+      />,
+    );
 
     await waitFor(() => {
       expect(screen.getByTestId('aither-world-card-hearth-home')).toBeTruthy();
       expect(screen.getByTestId('aither-world-card-ops-lab')).toBeTruthy();
+      expect(screen.getByTestId('drawer-hearth-spatial-card')).toBeTruthy();
+      expect(screen.getByTestId('drawer-hearth-spatial-stats').textContent).toContain('Rooms: 4');
     });
+
+    expect(screen.getByTestId('drawer-hearth-spatial-stats').textContent).toContain(
+      'Nest RTT APs: 3',
+    );
+    expect(screen.getByTestId('drawer-hearth-spatial-stats').textContent).toContain(
+      'Live Devices: 2',
+    );
+    expect(screen.getByTestId('drawer-hearth-spatial-stats').textContent).toContain(
+      'Active Room: Office',
+    );
+    expect(
+      (screen.getByTestId('drawer-enter-hearth-3d-btn') as HTMLAnchorElement).href,
+    ).toMatch(/^https:\/\/town\.aitherium\.com\/\?mode=hearth/);
+
+    fireEvent.click(screen.getByTestId('drawer-open-hearth-3d-pip-btn'));
+    expect(onOpenHearthPip).toHaveBeenCalledTimes(1);
+    expect(onOpenHearthPip.mock.calls[0][0]).toMatchObject({
+      roomCount: 4,
+      rttAnchorCount: 3,
+      liveDeviceCount: 2,
+      activeRoom: 'Office',
+    });
+
     expect(screen.getByTestId('aither-world-card-hearth-home').textContent).toContain(
       'FAMILY PRIVATE',
     );
@@ -482,7 +594,8 @@ describe('AitherWorldsDrawer', () => {
         expect.objectContaining({ method: 'POST' }),
       );
     });
-    const postInit = fetchMock.mock.calls[1][1] as RequestInit;
+    const createCall = fetchMock.mock.calls.find((c) => String(c[0]) === '/api/aither-worlds/create');
+    const postInit = createCall?.[1] as RequestInit;
     const sent = JSON.parse(String(postInit.body));
     expect(sent).toMatchObject({
       kind: 'family',

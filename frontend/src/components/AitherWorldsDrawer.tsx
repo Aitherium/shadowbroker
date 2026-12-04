@@ -21,14 +21,23 @@ import {
   Lock,
   MapPin,
   MessageSquare,
+  PictureInPicture2,
   Plus,
   RefreshCw,
   ShieldCheck,
   Sparkles,
   UserPlus,
+  Wifi,
   X,
 } from 'lucide-react';
 import { AITHER_APP_ORIGIN } from '@/lib/aitherGeoPins';
+import {
+  AITHER_HEARTH_PROXY_BASE,
+  buildHearth3DUrl,
+  emitOpenHearthPip,
+  extractHearthSpatialSummary,
+  type HearthSpatialSummary,
+} from '@/lib/aitherHearth';
 import {
   AITHER_IDP_LOGIN_URL,
   emitAitherWorldsRefresh,
@@ -62,6 +71,7 @@ export interface AitherWorldsDrawerProps {
   pickedCoords?: AitherWorldPickedCoords | null;
   onRequestMapPick?: (purpose: AitherWorldMapPickPurpose, slug?: string) => void;
   onClearPickedCoords?: () => void;
+  onOpenHearthPip?: (summary: HearthSpatialSummary | null) => void;
 }
 
 export function AitherWorldsButton({
@@ -99,10 +109,13 @@ export default function AitherWorldsDrawer({
   pickedCoords,
   onRequestMapPick,
   onClearPickedCoords,
+  onOpenHearthPip,
 }: AitherWorldsDrawerProps) {
   const [worlds, setWorlds] = useState<AitherWorldRecord[]>([]);
   const [loading, setLoading] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
   const [unauthenticated, setUnauthenticated] = useState(false);
+  const [hearthSummary, setHearthSummary] = useState<HearthSpatialSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Inline Create World state
@@ -145,17 +158,37 @@ export default function AitherWorldsDrawer({
         headers: { Accept: 'application/json' },
       });
       if (res.status === 401 || res.status === 403) {
+        setAuthenticated(false);
         setUnauthenticated(true);
         setWorlds([]);
+        setHearthSummary(null);
         return;
       }
       if (!res.ok) {
         setError(`Could not load your worlds (HTTP ${res.status}).`);
         return;
       }
+      setAuthenticated(true);
       setUnauthenticated(false);
       const data: unknown = await res.json().catch(() => ({}));
       setWorlds(extractAitherWorldList(data));
+
+      // Authenticated-only Hearth 3D Spatial summary (NEVER fires when anonymous/401)
+      try {
+        const hearthRes = await fetch(`${AITHER_HEARTH_PROXY_BASE}/floorplan`, {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        });
+        if (hearthRes.ok) {
+          const hearthData: unknown = await hearthRes.json().catch(() => null);
+          setHearthSummary(extractHearthSpatialSummary(hearthData));
+        } else {
+          setHearthSummary(null);
+        }
+      } catch {
+        setHearthSummary(null);
+      }
     } catch {
       setError('Could not reach Aitherium World Provisioning.');
     } finally {
@@ -956,6 +989,80 @@ export default function AitherWorldsDrawer({
           </form>
         ) : (
           <>
+            {/* Owner-only Aither Hearth 3D Spatial & Wi-Fi Interior card (strictly hidden for anon) */}
+            {authenticated && !unauthenticated && (
+              <div
+                data-testid="drawer-hearth-spatial-card"
+                className="rounded-md bg-[#0C0E13] border border-amber-500/35 p-2.5 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold tracking-[0.14em] uppercase text-amber-300 min-w-0">
+                    <Wifi size={11} className="shrink-0" />
+                    <span className="truncate">
+                      {hearthSummary?.homeName || 'Aither Hearth 3D'}
+                    </span>
+                  </div>
+                  <span className="px-1.5 py-[1px] rounded bg-amber-500/15 border border-amber-400/45 text-[8px] font-bold uppercase tracking-wider text-amber-200 shrink-0">
+                    🏡 Owner-Only
+                  </span>
+                </div>
+                <div
+                  data-testid="drawer-hearth-spatial-stats"
+                  className="text-[10px] text-zinc-300 tabular-nums leading-snug"
+                >
+                  {hearthSummary ? (
+                    <>
+                      Rooms: <strong>{hearthSummary.roomCount}</strong> · Nest RTT APs:{' '}
+                      <strong>{hearthSummary.rttAnchorCount}</strong> · Live Devices:{' '}
+                      <strong>{hearthSummary.liveDeviceCount}</strong>
+                      {hearthSummary.activeRoom ? (
+                        <>
+                          {' '}
+                          · Active Room:{' '}
+                          <strong className="text-emerald-300">{hearthSummary.activeRoom}</strong>
+                        </>
+                      ) : null}
+                    </>
+                  ) : (
+                    <span className="text-zinc-400">
+                      Private 3D home floorplan, Nest Wi-Fi 802.11mc RTT &amp; live room presence
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <a
+                    href={buildHearth3DUrl({
+                      returnOrigin: typeof window !== 'undefined' ? window.location.origin : undefined,
+                    })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="drawer-enter-hearth-3d-btn"
+                    className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-[9.5px] font-bold tracking-wider uppercase text-amber-100 transition-colors"
+                  >
+                    <span>🏠 Enter 3D Hearth</span>
+                    <ExternalLink size={9} />
+                  </a>
+                  <button
+                    type="button"
+                    data-testid="drawer-open-hearth-3d-pip-btn"
+                    onClick={() => {
+                      if (onOpenHearthPip) {
+                        onOpenHearthPip(hearthSummary);
+                      } else {
+                        emitOpenHearthPip(hearthSummary);
+                      }
+                      onOpenChange(false);
+                    }}
+                    title="Open docked 3D Hearth Interior PiP inside ShadowBroker Earth"
+                    className="shrink-0 inline-flex items-center gap-1 px-2 py-1.5 rounded bg-[#07080B] hover:border-amber-400/70 border border-white/[0.16] text-[9.5px] font-bold tracking-wider uppercase text-zinc-200 hover:text-amber-100 transition-colors cursor-pointer"
+                  >
+                    <PictureInPicture2 size={10} />
+                    <span>📺 3D Hearth PiP</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {loading && worlds.length === 0 ? (
               <div className="flex items-center justify-center gap-2 py-8 text-[11px] text-zinc-400">
                 <Loader2 size={14} className="animate-spin text-violet-400" />
