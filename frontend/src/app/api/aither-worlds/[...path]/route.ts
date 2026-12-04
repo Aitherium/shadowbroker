@@ -16,6 +16,7 @@ import {
   AITHER_WORLDS_DEFAULT_API_BASE,
   resolveAitherWorldsProxyRequest,
 } from '@/lib/aitherWorlds';
+import { attachAitherAuthForwardHeaders } from '@/lib/aitherExploreProxy';
 
 const UPSTREAM_TIMEOUT_MS = 8_000;
 const NO_STORE_HEADERS = {
@@ -60,10 +61,7 @@ async function handleProxy(
     'User-Agent': 'shadowbroker-frontend/1.0',
   });
 
-  const cookie = req.headers.get('cookie');
-  if (cookie) forwardHeaders.set('Cookie', cookie);
-  const authorization = req.headers.get('authorization');
-  if (authorization) forwardHeaders.set('Authorization', authorization);
+  attachAitherAuthForwardHeaders(forwardHeaders, req.headers);
 
   let bodyText: string | undefined;
   if (resolved.method === 'POST' || resolved.method === 'PATCH') {

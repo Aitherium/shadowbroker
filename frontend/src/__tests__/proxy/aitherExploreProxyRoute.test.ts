@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
-import { resolveAitherExploreProxyRequest } from '@/lib/aitherExploreProxy';
+import {
+  extractAitherAuthBearerFromCookie,
+  resolveAitherExploreProxyRequest,
+} from '@/lib/aitherExploreProxy';
 import { DELETE, GET, POST } from '@/app/api/aither-explore/[...path]/route';
 
 afterEach(() => {
@@ -210,5 +213,69 @@ describe('/api/aither-explore/[...path] fail-closed route handler', () => {
     expect((fetchSpy.mock.calls[1][1]?.headers as Headers).get('authorization')).toBe(
       'Bearer owner-token',
     );
+  });
+
+  it('URI-decodes aither_auth_token cookie into Authorization Bearer alongside Cookie without overwriting explicit Authorization', async () => {
+    expect(extractAitherAuthBearerFromCookie('other=1; fake_aither_auth_token=nope')).toBeNull();
+    expect(
+      extractAitherAuthBearerFromCookie('foo=1; aither_auth_token=eyJ%2Babc.def%2Fghi; bar=2'),
+    ).toBe('eyJ+abc.def/ghi');
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            authenticated: true,
+            role: 'owner',
+            controllable_handles: ['aither'],
+            can_control_constellation: true,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+
+    // 1. Cookie-only request carrying URL-encoded aither_auth_token -> forwards BOTH Cookie and Authorization: Bearer
+    const cookieSessionReq = new NextRequest(
+      'https://shadowbroker.aitherium.com/api/aither-explore/session',
+      {
+        headers: {
+          Cookie: 'theme=dark; aither_auth_token=hdr.pay%2Bload.sig%3D; other=1',
+        },
+      },
+    );
+    const sessionRes = await GET(cookieSessionReq, {
+      params: Promise.resolve({ path: ['session'] }),
+    });
+    expect(sessionRes.status).toBe(200);
+    expect(sessionRes.headers.get('cache-control')).toContain('no-store');
+    const firstHeaders = fetchSpy.mock.calls[0][1]?.headers as Headers;
+    expect(firstHeaders.get('cookie')).toContain('aither_auth_token=hdr.pay%2Bload.sig%3D');
+    expect(firstHeaders.get('authorization')).toBe('Bearer hdr.pay+load.sig=');
+
+    // 2. Explicit Authorization header is NEVER overwritten by aither_auth_token cookie
+    const explicitAuthReq = new NextRequest(
+      'https://shadowbroker.aitherium.com/api/aither-explore/drop',
+      {
+        method: 'POST',
+        headers: {
+          Cookie: 'aither_auth_token=cookie.jwt.val',
+          Authorization: 'Bearer explicit.jwt.val',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ handle: 'aither', lat: 37.75, lng: -122.44 }),
+      },
+    );
+    const dropRes = await POST(explicitAuthReq, { params: Promise.resolve({ path: ['drop'] }) });
+    expect(dropRes.status).toBe(200);
+    const secondHeaders = fetchSpy.mock.calls[1][1]?.headers as Headers;
+    expect(secondHeaders.get('cookie')).toBe('aither_auth_token=cookie.jwt.val');
+    expect(secondHeaders.get('authorization')).toBe('Bearer explicit.jwt.val');
   });
 });

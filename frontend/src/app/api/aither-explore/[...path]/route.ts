@@ -13,6 +13,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   AITHER_EXPLORE_UPSTREAM_BASE,
+  attachAitherAuthForwardHeaders,
   buildSpectatorSessionPayload,
   resolveAitherExploreProxyRequest,
 } from '@/lib/aitherExploreProxy';
@@ -72,10 +73,7 @@ async function handleProxy(
     Origin: 'https://shadowbroker.aitherium.com',
   });
 
-  const cookie = req.headers.get('cookie');
-  if (cookie) forwardHeaders.set('Cookie', cookie);
-  const authorization = req.headers.get('authorization');
-  if (authorization) forwardHeaders.set('Authorization', authorization);
+  attachAitherAuthForwardHeaders(forwardHeaders, req.headers);
 
   let bodyText: string | undefined;
   if (resolved.method === 'POST') {

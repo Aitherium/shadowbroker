@@ -127,6 +127,29 @@ describe('/api/aither-worlds/[...path] fail-closed route handler', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it('forwards URL-encoded aither_auth_token cookie as Authorization Bearer alongside Cookie on GET /mine', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: true, worlds: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    const req = new NextRequest('https://shadowbroker.aitherium.com/api/aither-worlds/mine', {
+      headers: {
+        Cookie: 'prefs=1; aither_auth_token=eyJhbGci.eyJzdWI%2B.sig%3D',
+      },
+    });
+    const res = await GET(req, { params: Promise.resolve({ path: ['mine'] }) });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toContain('no-store');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const sentHeaders = fetchSpy.mock.calls[0][1]?.headers as Headers;
+    expect(sentHeaders.get('cookie')).toContain('aither_auth_token=eyJhbGci.eyJzdWI%2B.sig%3D');
+    expect(sentHeaders.get('authorization')).toBe('Bearer eyJhbGci.eyJzdWI+.sig=');
+  });
+
   it('allows https://town.aitherium.com in ShadowBroker frame-src CSP for 3D Agent Cam PiP', () => {
     const csp = buildCsp('test-nonce', false);
     expect(csp).toContain('frame-src');
