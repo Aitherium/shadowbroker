@@ -464,6 +464,7 @@ describe('AitherWorldsDrawer', () => {
       'Sign in with Aitherium ID',
     );
     expect(screen.queryByTestId('drawer-hearth-spatial-card')).toBeNull();
+    expect(screen.queryByTestId('drawer-hearth-iot-shield')).toBeNull();
     expect(screen.queryByTestId('drawer-enter-hearth-3d-btn')).toBeNull();
     expect(screen.queryByTestId('drawer-open-hearth-3d-pip-btn')).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -515,6 +516,64 @@ describe('AitherWorldsDrawer', () => {
             ],
             aither_indoor: { room_name: 'Office' },
             rtt_anchor_count: 3,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/aither-hearth/iot/devices') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            summary: { total: 3, quarantined: 2, trusted: 0, unisolated: 1, iot_vlan_id: 30 },
+            devices: [
+              {
+                device_id: 'tuya-plug-1',
+                label: 'Tuya Smart Plug',
+                vendor: 'Tuya',
+                device_class: 'smart_plug',
+                risk_level: 'high',
+                status: 'unisolated',
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/aither-hearth/iot/scan' && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            newly_discovered_count: 1,
+            auto_quarantined_count: 0,
+            summary: { total: 3, quarantined: 2, trusted: 0, unisolated: 1, iot_vlan_id: 30 },
+            devices: [
+              {
+                device_id: 'tuya-plug-1',
+                label: 'Tuya Smart Plug',
+                vendor: 'Tuya',
+                device_class: 'smart_plug',
+                risk_level: 'high',
+                status: 'unisolated',
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/aither-hearth/iot/devices/tuya-plug-1/quarantine' && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            adapter_action: { applied: false, note: 'Quarantined tuya-plug-1 into VLAN 30 (local policy)' },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/aither-worlds/hearth-home/link-openaw' && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            openaw_url: 'https://www.openaw.org/p/hearth-family',
           }),
           { status: 200 },
         );
@@ -580,6 +639,34 @@ describe('AitherWorldsDrawer', () => {
     expect(screen.getByTestId('aither-world-card-hearth-home').textContent).toContain(
       'FAMILY PRIVATE',
     );
+
+    // Owner IoT VLAN Shield: summary + Scan LAN IoT + 1-tap Quarantine
+    expect(screen.getByTestId('drawer-hearth-iot-stats').textContent).toContain('VLAN 30');
+    expect(screen.getByTestId('drawer-hearth-iot-stats').textContent).toContain('2 Quarantined');
+    expect(screen.getByTestId('drawer-hearth-iot-stats').textContent).toContain('1 Unisolated');
+
+    fireEvent.click(screen.getByTestId('drawer-iot-scan-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('drawer-iot-feedback').textContent).toContain('Scan complete');
+    });
+
+    fireEvent.click(screen.getByTestId('drawer-iot-quarantine-tuya-plug-1'));
+    await waitFor(() => {
+      expect(screen.getByTestId('drawer-hearth-iot-stats').textContent).toContain('3 Quarantined');
+      expect(screen.getByTestId('drawer-hearth-iot-stats').textContent).toContain('0 Unisolated');
+    });
+
+    // Inline Link openAW on private world card
+    fireEvent.click(screen.getByTestId('link-openaw-toggle-hearth-home'));
+    fireEvent.change(screen.getByTestId('link-openaw-input-hearth-home'), {
+      target: { value: 'hearth-family' },
+    });
+    fireEvent.submit(screen.getByTestId('link-openaw-form-hearth-home'));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId('world-openaw-link-hearth-home') as HTMLAnchorElement).href,
+      ).toBe('https://www.openaw.org/p/hearth-family');
+    });
 
     fireEvent.click(screen.getByTestId('aither-worlds-create-toggle'));
     fireEvent.click(screen.getByRole('button', { name: 'Family Space' }));

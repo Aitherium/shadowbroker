@@ -17,6 +17,7 @@ import {
   Globe,
   Home,
   KeyRound,
+  Link2,
   Loader2,
   Lock,
   MapPin,
@@ -24,6 +25,7 @@ import {
   PictureInPicture2,
   Plus,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   UserPlus,
@@ -35,7 +37,9 @@ import {
   AITHER_HEARTH_PROXY_BASE,
   buildHearth3DUrl,
   emitOpenHearthPip,
+  extractHearthIotInventory,
   extractHearthSpatialSummary,
+  type HearthIotInventory,
   type HearthSpatialSummary,
 } from '@/lib/aitherHearth';
 import {
@@ -116,6 +120,10 @@ export default function AitherWorldsDrawer({
   const [authenticated, setAuthenticated] = useState(false);
   const [unauthenticated, setUnauthenticated] = useState(false);
   const [hearthSummary, setHearthSummary] = useState<HearthSpatialSummary | null>(null);
+  const [iotInventory, setIotInventory] = useState<HearthIotInventory | null>(null);
+  const [iotScanning, setIotScanning] = useState(false);
+  const [quarantiningId, setQuarantiningId] = useState<string | null>(null);
+  const [iotFeedback, setIotFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Inline Create World state
@@ -142,11 +150,15 @@ export default function AitherWorldsDrawer({
   const [droppingPrivateTwin, setDroppingPrivateTwin] = useState(false);
   const [privateDropStatus, setPrivateDropStatus] = useState<string | null>(null);
 
-  // Per-world pinning + invite mint & copy state
+  // Per-world pinning + invite mint & copy + inline Link openAW state
   const [pinningSlug, setPinningSlug] = useState<string | null>(null);
   const [mintingSlug, setMintingSlug] = useState<string | null>(null);
   const [invitesBySlug, setInvitesBySlug] = useState<Record<string, AitherWorldInvite>>({});
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
+  const [linkingOpenAwSlug, setLinkingOpenAwSlug] = useState<string | null>(null);
+  const [openAwSlugInput, setOpenAwSlugInput] = useState('');
+  const [linkingOpenAwBusy, setLinkingOpenAwBusy] = useState(false);
+  const [openAwFeedbackBySlug, setOpenAwFeedbackBySlug] = useState<Record<string, string>>({});
 
   const loadWorlds = useCallback(async () => {
     setLoading(true);
@@ -162,6 +174,7 @@ export default function AitherWorldsDrawer({
         setUnauthenticated(true);
         setWorlds([]);
         setHearthSummary(null);
+        setIotInventory(null);
         return;
       }
       if (!res.ok) {
@@ -173,28 +186,183 @@ export default function AitherWorldsDrawer({
       const data: unknown = await res.json().catch(() => ({}));
       setWorlds(extractAitherWorldList(data));
 
-      // Authenticated-only Hearth 3D Spatial summary (NEVER fires when anonymous/401)
-      try {
-        const hearthRes = await fetch(`${AITHER_HEARTH_PROXY_BASE}/floorplan`, {
+      // Authenticated-only Hearth 3D Spatial + IoT VLAN Shield summaries (NEVER fire when anonymous/401)
+      await Promise.all([
+        fetch(`${AITHER_HEARTH_PROXY_BASE}/floorplan`, {
           credentials: 'include',
           cache: 'no-store',
           headers: { Accept: 'application/json' },
-        });
-        if (hearthRes.ok) {
-          const hearthData: unknown = await hearthRes.json().catch(() => null);
-          setHearthSummary(extractHearthSpatialSummary(hearthData));
-        } else {
-          setHearthSummary(null);
-        }
-      } catch {
-        setHearthSummary(null);
-      }
+        })
+          .then(async (hearthRes) => {
+            if (hearthRes.ok) {
+              const hearthData: unknown = await hearthRes.json().catch(() => null);
+              setHearthSummary(extractHearthSpatialSummary(hearthData));
+            } else {
+              setHearthSummary(null);
+            }
+          })
+          .catch(() => setHearthSummary(null)),
+        fetch(`${AITHER_HEARTH_PROXY_BASE}/iot/devices`, {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        })
+          .then(async (iotRes) => {
+            if (iotRes.ok) {
+              const iotData: unknown = await iotRes.json().catch(() => null);
+              setIotInventory(extractHearthIotInventory(iotData));
+            } else {
+              setIotInventory(null);
+            }
+          })
+          .catch(() => setIotInventory(null)),
+      ]);
     } catch {
       setError('Could not reach Aitherium World Provisioning.');
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const handleScanLanIot = useCallback(async () => {
+    if (iotScanning) return;
+    setIotScanning(true);
+    setIotFeedback(null);
+    try {
+      const res = await fetch(`${AITHER_HEARTH_PROXY_BASE}/iot/scan`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!res.ok) {
+        setIotFeedback(
+          typeof body.detail === 'string' ? body.detail : `IoT scan failed (HTTP ${res.status}).`,
+        );
+        return;
+      }
+      const parsed = extractHearthIotInventory(body);
+      if (parsed) setIotInventory(parsed);
+      const discovered = typeof body.newly_discovered_count === 'number' ? body.newly_discovered_count : 0;
+      const autoQ = typeof body.auto_quarantined_count === 'number' ? body.auto_quarantined_count : 0;
+      setIotFeedback(`Scan complete · ${discovered} new · ${autoQ} auto-quarantined`);
+    } catch {
+      setIotFeedback('Network error during LAN IoT scan.');
+    } finally {
+      setIotScanning(false);
+    }
+  }, [iotScanning]);
+
+  const handleQuarantineDevice = useCallback(async (deviceId: string) => {
+    if (!deviceId) return;
+    setQuarantiningId(deviceId);
+    setIotFeedback(null);
+    try {
+      const res = await fetch(
+        `${AITHER_HEARTH_PROXY_BASE}/iot/devices/${encodeURIComponent(deviceId)}/quarantine`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({}),
+        },
+      );
+      const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!res.ok) {
+        setIotFeedback(
+          typeof body.detail === 'string' ? body.detail : `Quarantine failed (HTTP ${res.status}).`,
+        );
+        return;
+      }
+      setIotInventory((prev) => {
+        if (!prev) return prev;
+        const wasAlreadyQuarantined = prev.devices.some(
+          (d) => d.device_id === deviceId && d.status === 'quarantined',
+        );
+        const nextDevices = prev.devices.map((d) =>
+          d.device_id === deviceId
+            ? { ...d, status: 'quarantined' as const, vlan_id: prev.iotVlanId }
+            : d,
+        );
+        const quarantined = wasAlreadyQuarantined ? prev.quarantined : prev.quarantined + 1;
+        const unisolated = Math.max(0, prev.unisolated - (wasAlreadyQuarantined ? 0 : 1));
+        return { ...prev, devices: nextDevices, quarantined, unisolated };
+      });
+      const adapterAction =
+        body.adapter_action && typeof body.adapter_action === 'object'
+          ? (body.adapter_action as Record<string, unknown>)
+          : null;
+      const note =
+        adapterAction && typeof adapterAction.note === 'string'
+          ? adapterAction.note
+          : `Quarantined ${deviceId} into VLAN 30`;
+      setIotFeedback(note);
+    } catch {
+      setIotFeedback('Network error while quarantining IoT device.');
+    } finally {
+      setQuarantiningId(null);
+    }
+  }, []);
+
+  const handleLinkOpenAwSubmit = useCallback(
+    async (e: React.FormEvent, worldSlug: string) => {
+      e.preventDefault();
+      const targetSlug = slugifyWorldName(openAwSlugInput.trim() || worldSlug);
+      if (!targetSlug || !isValidWorldSlug(targetSlug)) {
+        setOpenAwFeedbackBySlug((prev) => ({
+          ...prev,
+          [worldSlug]: 'Enter a valid openAW project slug (letters, numbers, hyphens).',
+        }));
+        return;
+      }
+      setLinkingOpenAwBusy(true);
+      setOpenAwFeedbackBySlug((prev) => ({ ...prev, [worldSlug]: '' }));
+      try {
+        const res = await fetch(`/api/aither-worlds/${encodeURIComponent(worldSlug)}/link-openaw`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            openaw_project_slug: targetSlug,
+            project_slug: targetSlug,
+          }),
+        });
+        const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!res.ok) {
+          setOpenAwFeedbackBySlug((prev) => ({
+            ...prev,
+            [worldSlug]:
+              typeof body.detail === 'string'
+                ? body.detail
+                : `Link openAW failed (HTTP ${res.status}).`,
+          }));
+          return;
+        }
+        const linkedUrl =
+          typeof body.openaw_url === 'string' && body.openaw_url
+            ? body.openaw_url
+            : `https://www.openaw.org/p/${encodeURIComponent(targetSlug)}`;
+        setWorlds((prev) =>
+          prev.map((w) => (w.slug === worldSlug ? { ...w, openaw_url: linkedUrl } : w)),
+        );
+        setOpenAwFeedbackBySlug((prev) => ({
+          ...prev,
+          [worldSlug]: `Linked to openaw.org (${targetSlug})`,
+        }));
+        setLinkingOpenAwSlug(null);
+        setOpenAwSlugInput('');
+      } catch {
+        setOpenAwFeedbackBySlug((prev) => ({
+          ...prev,
+          [worldSlug]: 'Network error while linking openAW project.',
+        }));
+      } finally {
+        setLinkingOpenAwBusy(false);
+      }
+    },
+    [openAwSlugInput],
+  );
 
   const handlePinWorldLocation = useCallback(
     async (worldSlug: string, lat: number, lng: number, label?: string) => {
@@ -556,6 +724,35 @@ export default function AitherWorldsDrawer({
               <span>{w.lat !== null ? 'Move Pin' : 'Pin on Map'}</span>
             </button>
           )}
+          {w.openaw_url && (
+            <a
+              href={w.openaw_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid={`world-openaw-link-${w.slug}`}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#07080B] border border-cyan-500/40 hover:border-cyan-400 text-[9.5px] text-cyan-200 hover:text-white transition-colors"
+            >
+              <span>openAW</span>
+              <ExternalLink size={9} />
+            </a>
+          )}
+          <button
+            type="button"
+            data-testid={`link-openaw-toggle-${w.slug}`}
+            onClick={() => {
+              if (linkingOpenAwSlug === w.slug) {
+                setLinkingOpenAwSlug(null);
+              } else {
+                setLinkingOpenAwSlug(w.slug);
+                setOpenAwSlugInput(w.slug);
+              }
+            }}
+            title="Link this Workspace or Family Space to an openaw.org project slug"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#07080B] border border-white/[0.1] hover:border-indigo-400/60 text-[9.5px] text-indigo-200 transition-colors cursor-pointer"
+          >
+            <Link2 size={9} className="text-indigo-400" />
+            <span>Link openAW</span>
+          </button>
           <button
             type="button"
             disabled={mintingSlug === w.slug}
@@ -570,6 +767,42 @@ export default function AitherWorldsDrawer({
             <span>Invite</span>
           </button>
         </div>
+
+        {linkingOpenAwSlug === w.slug && (
+          <form
+            data-testid={`link-openaw-form-${w.slug}`}
+            onSubmit={(ev) => void handleLinkOpenAwSubmit(ev, w.slug)}
+            className="flex items-center gap-1.5 rounded bg-[#07080B] border border-indigo-500/35 px-2 py-1.5"
+          >
+            <input
+              type="text"
+              data-testid={`link-openaw-input-${w.slug}`}
+              value={openAwSlugInput}
+              onChange={(e) => setOpenAwSlugInput(e.target.value)}
+              placeholder="openaw.org project slug"
+              maxLength={64}
+              disabled={linkingOpenAwBusy}
+              className="flex-1 min-w-0 bg-transparent text-[10px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+            />
+            <button
+              type="submit"
+              data-testid={`link-openaw-submit-${w.slug}`}
+              disabled={linkingOpenAwBusy}
+              className="shrink-0 px-2 py-0.5 rounded bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/60 text-[9px] font-bold uppercase tracking-wider text-indigo-100 disabled:opacity-50 cursor-pointer"
+            >
+              {linkingOpenAwBusy ? '…' : 'Link'}
+            </button>
+          </form>
+        )}
+
+        {openAwFeedbackBySlug[w.slug] && (
+          <div
+            data-testid={`link-openaw-feedback-${w.slug}`}
+            className="text-[9px] text-indigo-200/90 px-0.5 truncate"
+          >
+            {openAwFeedbackBySlug[w.slug]}
+          </div>
+        )}
 
         {invite?.invite_url && (
           <div className="flex items-center gap-1.5 rounded bg-[#07080B] border border-amber-500/30 px-2 py-1 text-[9.5px]">
@@ -1059,6 +1292,82 @@ export default function AitherWorldsDrawer({
                     <PictureInPicture2 size={10} />
                     <span>📺 3D Hearth PiP</span>
                   </button>
+                </div>
+
+                {/* Owner-only IoT VLAN Shield (NEVER rendered for anonymous visitors) */}
+                <div
+                  data-testid="drawer-hearth-iot-shield"
+                  className="pt-2 border-t border-white/[0.08] space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div
+                      data-testid="drawer-hearth-iot-stats"
+                      className="inline-flex items-center gap-1 text-[9.5px] text-zinc-300 tabular-nums min-w-0 truncate"
+                    >
+                      <ShieldAlert size={10} className="text-cyan-400 shrink-0" />
+                      <span className="truncate">
+                        VLAN {iotInventory?.iotVlanId ?? 30} ·{' '}
+                        <strong>{iotInventory?.quarantined ?? 0}</strong> Quarantined ·{' '}
+                        <strong
+                          className={
+                            (iotInventory?.unisolated ?? 0) > 0 ? 'text-amber-300' : 'text-emerald-300'
+                          }
+                        >
+                          {iotInventory?.unisolated ?? 0}
+                        </strong>{' '}
+                        Unisolated
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="drawer-iot-scan-btn"
+                      disabled={iotScanning}
+                      onClick={() => void handleScanLanIot()}
+                      className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/30 border border-cyan-400/50 text-[9px] font-bold uppercase tracking-wider text-cyan-100 disabled:opacity-50 cursor-pointer"
+                    >
+                      {iotScanning && <Loader2 size={9} className="animate-spin" />}
+                      <span>Scan LAN IoT</span>
+                    </button>
+                  </div>
+
+                  {iotFeedback && (
+                    <div
+                      data-testid="drawer-iot-feedback"
+                      className="text-[9px] text-cyan-200/90 truncate"
+                    >
+                      {iotFeedback}
+                    </div>
+                  )}
+
+                  {iotInventory &&
+                    iotInventory.devices
+                      .filter((d) => d.status !== 'quarantined' && d.status !== 'trusted')
+                      .slice(0, 4)
+                      .map((dev) => (
+                        <div
+                          key={dev.device_id}
+                          data-testid={`drawer-iot-device-${dev.device_id}`}
+                          className="flex items-center justify-between gap-1.5 rounded bg-[#07080B] border border-amber-500/30 px-2 py-1 text-[9.5px]"
+                        >
+                          <div className="min-w-0">
+                            <span className="text-zinc-100 font-semibold truncate block">
+                              {dev.label}
+                            </span>
+                            <span className="text-[8.5px] text-zinc-400 truncate block">
+                              {dev.vendor} · {dev.device_class}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            data-testid={`drawer-iot-quarantine-${dev.device_id}`}
+                            disabled={quarantiningId === dev.device_id}
+                            onClick={() => void handleQuarantineDevice(dev.device_id)}
+                            className="shrink-0 px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/60 text-[8.5px] font-bold uppercase tracking-wider text-amber-100 disabled:opacity-50 cursor-pointer"
+                          >
+                            {quarantiningId === dev.device_id ? '…' : 'Quarantine'}
+                          </button>
+                        </div>
+                      ))}
                 </div>
               </div>
             )}

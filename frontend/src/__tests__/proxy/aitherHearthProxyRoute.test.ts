@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import {
   buildHearth3DUrl,
+  extractHearthIotInventory,
   extractHearthSpatialSummary,
   resolveAitherHearthProxyRequest,
 } from '@/lib/aitherHearth';
@@ -12,46 +13,106 @@ afterEach(() => {
 });
 
 describe('aither-hearth proxy allowlist & helpers', () => {
-  it('allows only the 8 Hearth spatial route+verb pairs and rejects bad verbs/paths', () => {
+  it('allows only the 8 Hearth spatial + 6 IoT quarantine route+verb pairs and rejects bad verbs/paths/IDs', () => {
     expect(resolveAitherHearthProxyRequest('GET', ['floorplan'])).toEqual({
       ok: true,
+      upstreamGroup: 'spatial',
       upstreamPath: '/floorplan',
       method: 'GET',
     });
     expect(resolveAitherHearthProxyRequest('PUT', ['floorplan'])).toEqual({
       ok: true,
+      upstreamGroup: 'spatial',
       upstreamPath: '/floorplan',
       method: 'PUT',
     });
     expect(resolveAitherHearthProxyRequest('DELETE', ['floorplan'])).toEqual({
       ok: true,
+      upstreamGroup: 'spatial',
       upstreamPath: '/floorplan',
       method: 'DELETE',
     });
     expect(resolveAitherHearthProxyRequest('POST', ['starter-layout'])).toEqual({
       ok: true,
+      upstreamGroup: 'spatial',
       upstreamPath: '/starter-layout',
       method: 'POST',
     });
     expect(resolveAitherHearthProxyRequest('POST', ['scan', 'sample'])).toEqual({
       ok: true,
+      upstreamGroup: 'spatial',
       upstreamPath: '/scan/sample',
       method: 'POST',
     });
     expect(resolveAitherHearthProxyRequest('POST', ['presence', 'tick'])).toEqual({
       ok: true,
+      upstreamGroup: 'spatial',
       upstreamPath: '/presence/tick',
       method: 'POST',
     });
     expect(resolveAitherHearthProxyRequest('POST', ['lan-presence'])).toEqual({
       ok: true,
+      upstreamGroup: 'spatial',
       upstreamPath: '/lan-presence',
       method: 'POST',
     });
     expect(resolveAitherHearthProxyRequest('POST', ['csi', 'frame'])).toEqual({
       ok: true,
+      upstreamGroup: 'spatial',
       upstreamPath: '/csi/frame',
       method: 'POST',
+    });
+
+    // IoT quarantine routes
+    expect(resolveAitherHearthProxyRequest('GET', ['iot', 'devices'])).toEqual({
+      ok: true,
+      upstreamGroup: 'iot',
+      upstreamPath: '/devices',
+      method: 'GET',
+    });
+    expect(resolveAitherHearthProxyRequest('POST', ['iot', 'scan'])).toEqual({
+      ok: true,
+      upstreamGroup: 'iot',
+      upstreamPath: '/scan',
+      method: 'POST',
+    });
+    expect(resolveAitherHearthProxyRequest('POST', ['iot', 'devices', 'tuya-plug-1', 'quarantine'])).toEqual({
+      ok: true,
+      upstreamGroup: 'iot',
+      upstreamPath: '/devices/tuya-plug-1/quarantine',
+      method: 'POST',
+    });
+    expect(resolveAitherHearthProxyRequest('POST', ['iot', 'devices', 'pixel_9', 'trust'])).toEqual({
+      ok: true,
+      upstreamGroup: 'iot',
+      upstreamPath: '/devices/pixel_9/trust',
+      method: 'POST',
+    });
+    expect(resolveAitherHearthProxyRequest('GET', ['iot', 'policy'])).toEqual({
+      ok: true,
+      upstreamGroup: 'iot',
+      upstreamPath: '/policy',
+      method: 'GET',
+    });
+    expect(resolveAitherHearthProxyRequest('PUT', ['iot', 'policy'])).toEqual({
+      ok: true,
+      upstreamGroup: 'iot',
+      upstreamPath: '/policy',
+      method: 'PUT',
+    });
+
+    // Bad device_id -> 400
+    expect(resolveAitherHearthProxyRequest('POST', ['iot', 'devices', 'a', 'quarantine'])).toMatchObject({
+      ok: false,
+      status: 400,
+    });
+    expect(resolveAitherHearthProxyRequest('POST', ['iot', 'devices', '../admin', 'quarantine'])).toMatchObject({
+      ok: false,
+      status: 400,
+    });
+    expect(resolveAitherHearthProxyRequest('POST', ['iot', 'devices', 'bad$id', 'trust'])).toMatchObject({
+      ok: false,
+      status: 400,
     });
 
     // Disallowed verbs -> 405
@@ -64,6 +125,18 @@ describe('aither-hearth proxy allowlist & helpers', () => {
       status: 405,
     });
     expect(resolveAitherHearthProxyRequest('GET', ['scan', 'sample'])).toMatchObject({
+      ok: false,
+      status: 405,
+    });
+    expect(resolveAitherHearthProxyRequest('POST', ['iot', 'devices'])).toMatchObject({
+      ok: false,
+      status: 405,
+    });
+    expect(resolveAitherHearthProxyRequest('GET', ['iot', 'scan'])).toMatchObject({
+      ok: false,
+      status: 405,
+    });
+    expect(resolveAitherHearthProxyRequest('GET', ['iot', 'devices', 'tuya-plug-1', 'quarantine'])).toMatchObject({
       ok: false,
       status: 405,
     });
@@ -275,5 +348,98 @@ describe('/api/aither-hearth/[...path] fail-closed CP002 route handler', () => {
     expect(String(fetchSpy.mock.calls[1][0])).toMatch(/\/api\/hearth\/spatial\/starter-layout$/);
     const secondHeaders = fetchSpy.mock.calls[1][1]?.headers as Headers;
     expect(secondHeaders.get('authorization')).toBe('Bearer explicit.tok');
+  });
+
+  it('enforces fail-closed 401 on all anonymous /iot/* routes, 400 on bad device_id, and bridges aither_auth_token to /api/hearth/iot/*', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    // Anonymous -> ALL 401, zero upstream calls
+    const anonDevices = await GET(
+      new NextRequest('https://shadowbroker.aitherium.com/api/aither-hearth/iot/devices'),
+      { params: Promise.resolve({ path: ['iot', 'devices'] }) },
+    );
+    expect(anonDevices.status).toBe(401);
+    expect(anonDevices.headers.get('cache-control')).toContain('no-store');
+
+    const anonScan = await POST(
+      new NextRequest('https://shadowbroker.aitherium.com/api/aither-hearth/iot/scan', {
+        method: 'POST',
+      }),
+      { params: Promise.resolve({ path: ['iot', 'scan'] }) },
+    );
+    expect(anonScan.status).toBe(401);
+
+    const anonQuarantine = await POST(
+      new NextRequest(
+        'https://shadowbroker.aitherium.com/api/aither-hearth/iot/devices/tuya-1/quarantine',
+        { method: 'POST' },
+      ),
+      { params: Promise.resolve({ path: ['iot', 'devices', 'tuya-1', 'quarantine'] }) },
+    );
+    expect(anonQuarantine.status).toBe(401);
+
+    const anonTrust = await POST(
+      new NextRequest(
+        'https://shadowbroker.aitherium.com/api/aither-hearth/iot/devices/tuya-1/trust',
+        { method: 'POST' },
+      ),
+      { params: Promise.resolve({ path: ['iot', 'devices', 'tuya-1', 'trust'] }) },
+    );
+    expect(anonTrust.status).toBe(401);
+
+    const anonPolicy = await GET(
+      new NextRequest('https://shadowbroker.aitherium.com/api/aither-hearth/iot/policy'),
+      { params: Promise.resolve({ path: ['iot', 'policy'] }) },
+    );
+    expect(anonPolicy.status).toBe(401);
+
+    // Bad device_id -> 400
+    const badIdRes = await POST(
+      new NextRequest(
+        'https://shadowbroker.aitherium.com/api/aither-hearth/iot/devices/..%2Fevil/quarantine',
+        { method: 'POST', headers: { Cookie: 'aither_auth_token=tok' } },
+      ),
+      { params: Promise.resolve({ path: ['iot', 'devices', '../evil', 'quarantine'] }) },
+    );
+    expect(badIdRes.status).toBe(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Authenticated via aither_auth_token cookie -> forwards Bearer to /api/hearth/iot/*
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          summary: { total: 3, quarantined: 2, trusted: 0, unisolated: 1, iot_vlan_id: 30 },
+          devices: [
+            {
+              device_id: 'tuya-plug-1',
+              label: 'Tuya Smart Plug',
+              vendor: 'Tuya',
+              device_class: 'smart_plug',
+              risk_level: 'high',
+              status: 'unisolated',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const authedRes = await GET(
+      new NextRequest('https://shadowbroker.aitherium.com/api/aither-hearth/iot/devices', {
+        headers: { Cookie: 'aither_auth_token=iot.jwt%2Btok' },
+      }),
+      { params: Promise.resolve({ path: ['iot', 'devices'] }) },
+    );
+    expect(authedRes.status).toBe(200);
+    expect(String(fetchSpy.mock.calls[0][0])).toMatch(/\/api\/hearth\/iot\/devices$/);
+    expect((fetchSpy.mock.calls[0][1]?.headers as Headers).get('authorization')).toBe(
+      'Bearer iot.jwt+tok',
+    );
+    const parsedInv = extractHearthIotInventory(await authedRes.json());
+    expect(parsedInv).toMatchObject({
+      iotVlanId: 30,
+      quarantined: 2,
+      unisolated: 1,
+    });
   });
 });

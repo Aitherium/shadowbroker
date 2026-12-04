@@ -14,6 +14,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { attachAitherAuthForwardHeaders } from '@/lib/aitherExploreProxy';
 import {
+  AITHER_HEARTH_IOT_UPSTREAM_BASE,
   AITHER_HEARTH_UPSTREAM_BASE,
   resolveAitherHearthProxyRequest,
 } from '@/lib/aitherHearth';
@@ -24,8 +25,15 @@ const NO_STORE_HEADERS = {
   Pragma: 'no-cache',
 };
 
-function hearthApiBase(): string {
+function hearthSpatialApiBase(): string {
   return (process.env.AITHER_HEARTH_API_BASE || AITHER_HEARTH_UPSTREAM_BASE).replace(/\/+$/, '');
+}
+
+function hearthIotApiBase(): string {
+  return (process.env.AITHER_HEARTH_IOT_API_BASE || AITHER_HEARTH_IOT_UPSTREAM_BASE).replace(
+    /\/+$/,
+    '',
+  );
 }
 
 function hasCallerCredentials(req: NextRequest): boolean {
@@ -55,7 +63,8 @@ async function handleProxy(
     );
   }
 
-  const upstreamUrl = `${hearthApiBase()}${resolved.upstreamPath}`;
+  const base = resolved.upstreamGroup === 'iot' ? hearthIotApiBase() : hearthSpatialApiBase();
+  const upstreamUrl = `${base}${resolved.upstreamPath}`;
   const forwardHeaders = new Headers({
     Accept: 'application/json',
     'User-Agent': 'shadowbroker-frontend/1.0',
