@@ -349,11 +349,28 @@ export function sanitizeNearbyCctvList(raw: unknown): AitherNearbyCctv[] {
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
     const r = item as Record<string, unknown>;
-    const rawProxy = typeof r.proxy_url === 'string' ? r.proxy_url.trim() : '';
+    const rawProxy =
+      typeof r.proxy_url === 'string' && r.proxy_url.trim()
+        ? r.proxy_url.trim()
+        : typeof r.media_proxy_url === 'string' && r.media_proxy_url.trim()
+          ? r.media_proxy_url.trim()
+          : '';
     const rawMedia = typeof r.media_url === 'string' ? r.media_url.trim() : '';
     let proxyUrl = '';
     if (rawProxy.startsWith('/api/cctv/media?')) {
       proxyUrl = rawProxy;
+    } else if (rawProxy) {
+      try {
+        const u = new URL(rawProxy);
+        if (
+          (u.protocol === 'https:' || u.protocol === 'http:') &&
+          u.pathname === '/api/cctv/media'
+        ) {
+          proxyUrl = `${u.pathname}${u.search}`;
+        }
+      } catch {
+        /* ignore malformed proxy url */
+      }
     } else if (rawMedia) {
       try {
         const u = new URL(rawMedia);
@@ -691,6 +708,11 @@ export function applyTwinReactionUpdate(pins: AitherGeoPin[], rawEvent: unknown)
     const patchLng = finiteCoord(rec.lng, -180, 180);
     const lat = patchLat !== null ? patchLat : pin.lat;
     const lng = patchLng !== null ? patchLng : pin.lng;
+    const city = sanitizeAitherText(rec.city, 80) || pin.city;
+    const elevPatch = finiteNumOrNull(rec.elevation_m, -500, 10000);
+    const elevation_m = elevPatch !== null ? elevPatch : pin.elevation_m ?? null;
+    const slopePatch = finiteNumOrNull(rec.slope_deg, 0, 90);
+    const slope_deg = slopePatch !== null ? slopePatch : pin.slope_deg ?? null;
 
     changed = true;
     const reaction: AitherTwinReaction = {
@@ -709,6 +731,9 @@ export function applyTwinReactionUpdate(pins: AitherGeoPin[], rawEvent: unknown)
       ...pin,
       lat,
       lng,
+      city,
+      elevation_m,
+      slope_deg,
       mood,
       thought,
       spoken_line: spokenLine || undefined,

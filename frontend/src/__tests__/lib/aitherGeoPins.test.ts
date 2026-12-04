@@ -325,7 +325,7 @@ describe('aitherGeoPins sanitization & URL builders', () => {
         {
           id: 'caltrans-101',
           title: '<b>US-101 @ Octavia</b>',
-          proxy_url: '/api/cctv/media?url=https%3A%2F%2Fcwwp2.dot.ca.gov%2Fcam.jpg',
+          media_proxy_url: '/api/cctv/media?url=https%3A%2F%2Fcwwp2.dot.ca.gov%2Fcam.jpg',
           distance_km: 1.4,
           source_agency: 'Caltrans',
         },
