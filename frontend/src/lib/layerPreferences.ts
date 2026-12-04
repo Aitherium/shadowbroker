@@ -42,8 +42,9 @@ export const CIVIC_DEFAULT_ON_LAYERS = ['civic_alpr', 'civic_congressional', 'ci
  * Bumped when a shipped default must reach visitors who already have saved
  * prefs (a full saved layer map would otherwise pin the old default forever).
  * 2 = civic first: CIVIC_DEFAULT_ON_LAYERS on and the CIVIC section open.
+ * 3 = Aither Twins & Spaces native Earth layer enabled by default.
  */
-export const DASHBOARD_DEFAULTS_REV = 2;
+export const DASHBOARD_DEFAULTS_REV = 3;
 
 type DashboardPrefsV1 = {
   version: typeof DASHBOARD_PREFS_VERSION;
@@ -123,6 +124,7 @@ export function getDefaultActiveLayers(): ActiveLayers {
     civic_places: false,
     twin_town: false,
     twin_town_news: false,
+    aither_twins_spaces: true,
   };
 }
 
@@ -158,6 +160,9 @@ export function migrateDashboardPrefs(prefs: DashboardPrefsV1): DashboardPrefsV1
     if (out.layerSectionsExpanded) {
       out.layerSectionsExpanded = { ...out.layerSectionsExpanded, civic: true };
     }
+  }
+  if (rev < 3 && out.layers) {
+    out.layers = { ...out.layers, aither_twins_spaces: true };
   }
   return out;
 }

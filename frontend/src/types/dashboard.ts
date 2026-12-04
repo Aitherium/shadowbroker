@@ -1397,6 +1397,8 @@ export interface ActiveLayers {
   // AitherOS Digital Twin Town (/api/civic-proxy/town; residents are simulated)
   twin_town: boolean;
   twin_town_news: boolean;
+  // AitherOS Constellation Digital Twins & Spaces (live Earth geo-pins + SSE presence)
+  aither_twins_spaces: boolean;
 }
 
 export interface SelectedEntity {

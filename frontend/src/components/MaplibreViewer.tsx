@@ -199,6 +199,12 @@ import TwinTownLayers, {
   TwinVenuePopupBody,
   twinTownInteractiveIds,
 } from '@/components/map/TwinTownLayers';
+import { useAitherGeoPins } from '@/components/map/hooks/useAitherGeoPins';
+import AitherGeoPinsLayer, {
+  AitherGeoPinPopupBody,
+  aitherGeoPinsInteractiveIds,
+} from '@/components/map/AitherGeoPinsLayer';
+import { AITHER_GEO_PIN_ENTITY_TYPE, type AitherGeoPin } from '@/lib/aitherGeoPins';
 import { useCivicBoundaries } from '@/components/map/hooks/useCivicBoundaries';
 import CivicBoundaryLayers, { civicBoundaryInteractiveIds } from '@/components/map/CivicBoundaryLayers';
 import {
@@ -1265,6 +1271,48 @@ const MaplibreViewer = ({
   const civicLayers = useCivicLayers(activeLayers);
   const twinTown = useTwinTown(activeLayers);
   const twinTownShow = { venues: !!activeLayers.twin_town, news: !!activeLayers.twin_town_news };
+  const aitherGeoPins = useAitherGeoPins(!!activeLayers.aither_twins_spaces);
+  const aitherDeepLinkFocusedRef = useRef(false);
+  const handleSelectAitherGeoPin = useCallback(
+    (pin: AitherGeoPin) => {
+      const map = mapRef.current?.getMap();
+      const curZoom = map?.getZoom() ?? mapZoom;
+      mapRef.current?.flyTo({
+        center: [pin.lng, pin.lat],
+        zoom: Math.max(curZoom, 9),
+        duration: 750,
+      });
+      onEntityClick?.({
+        id: pin.id,
+        type: AITHER_GEO_PIN_ENTITY_TYPE,
+        name: pin.name,
+        extra: pin as unknown as Record<string, unknown>,
+      });
+    },
+    [mapZoom, onEntityClick],
+  );
+  useEffect(() => {
+    if (aitherDeepLinkFocusedRef.current || !mapReady || !aitherGeoPins.pins.length) return;
+    const link = currentDeepLink();
+    if (!link.world) return;
+    const target = link.world.trim().toLowerCase();
+    const matched = aitherGeoPins.pins.find((p) => p.handle === target);
+    if (!matched) return;
+    aitherDeepLinkFocusedRef.current = true;
+    if (link.lat === undefined || link.lng === undefined) {
+      mapRef.current?.flyTo({
+        center: [matched.lng, matched.lat],
+        zoom: 9,
+        duration: 850,
+      });
+    }
+    onEntityClick?.({
+      id: matched.id,
+      type: AITHER_GEO_PIN_ENTITY_TYPE,
+      name: matched.name,
+      extra: matched as unknown as Record<string, unknown>,
+    });
+  }, [mapReady, aitherGeoPins.pins, onEntityClick]);
   // Civic district boundaries for the state(s) in view; clicking one asks who represents there.
   const civicBoundaries = useCivicBoundaries(activeLayers);
 
@@ -1836,6 +1884,7 @@ const MaplibreViewer = ({
     gtRiskGeoJSON && 'gt-risk-heatmap',
   ...civicBoundaryInteractiveIds(civicBoundaries),
   ...twinTownInteractiveIds(twinTown, twinTownShow),
+  ...aitherGeoPinsInteractiveIds(aitherGeoPins, !!activeLayers.aither_twins_spaces),
   ].filter(Boolean) as string[];
 
   useEffect(() => {
@@ -2050,7 +2099,8 @@ const MaplibreViewer = ({
             !!selectedEntity &&
             (selectedEntity.type === 'civic_alpr' ||
               selectedEntity.type === 'civic_datacenter' ||
-              selectedEntity.type === 'civic_project') &&
+              selectedEntity.type === 'civic_project' ||
+              selectedEntity.type === AITHER_GEO_PIN_ENTITY_TYPE) &&
             !!feature &&
             !feature.properties?.cluster &&
             (feature.properties?.type !== selectedEntity.type ||
@@ -2069,6 +2119,13 @@ const MaplibreViewer = ({
                 duration: 500,
               });
               return;
+            }
+            if (props.type === AITHER_GEO_PIN_ENTITY_TYPE) {
+              const matched = aitherGeoPins.pins.find((p) => p.id === props.id);
+              if (matched) {
+                handleSelectAitherGeoPin(matched);
+                return;
+              }
             }
             onEntityClick?.({
               id: props.id,
@@ -4017,6 +4074,17 @@ const MaplibreViewer = ({
         {/* AitherOS Digital Twin Town — simulated residents at real venues, plus local news */}
         <TwinTownLayers state={twinTown} show={twinTownShow} />
 
+        {/* AitherOS Constellation Digital Agent Twins & Spaces — live Earth geo-pins */}
+        <AitherGeoPinsLayer
+          state={aitherGeoPins}
+          visible={!!activeLayers.aither_twins_spaces}
+          zoom={mapZoom}
+          selectedPinId={
+            selectedEntity?.type === AITHER_GEO_PIN_ENTITY_TYPE ? selectedEntity.id : null
+          }
+          onSelectPin={handleSelectAitherGeoPin}
+        />
+
         {/* AitherOS Civic Atlas — ALPR readers (source: AitherOS civic cache) */}
         <Source
           id="civic-alpr-source"
@@ -5659,6 +5727,35 @@ const MaplibreViewer = ({
                     </span>
                   </div>
                 </div>
+              </Popup>
+            );
+          })()}
+
+        {/* AitherOS Constellation Digital Twins & Spaces native map popup */}
+        {selectedEntity?.type === AITHER_GEO_PIN_ENTITY_TYPE &&
+          (() => {
+            const livePin =
+              aitherGeoPins.pins.find((p) => p.id === selectedEntity.id) ??
+              ((selectedEntity.extra || null) as AitherGeoPin | null);
+            if (!livePin || !Number.isFinite(livePin.lat) || !Number.isFinite(livePin.lng)) {
+              return null;
+            }
+            const close = () => onEntityClick?.(null);
+            return (
+              <Popup
+                longitude={livePin.lng}
+                latitude={livePin.lat}
+                closeButton={false}
+                closeOnClick={false}
+                onClose={close}
+                className="threat-popup"
+                maxWidth="340px"
+              >
+                <AitherGeoPinPopupBody
+                  pin={livePin}
+                  streamStatus={aitherGeoPins.streamStatus}
+                  onClose={close}
+                />
               </Popup>
             );
           })()}

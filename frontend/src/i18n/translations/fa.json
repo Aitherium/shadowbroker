@@ -225,7 +225,8 @@
     "civicCounties": "شهرستان‌ها",
     "civicPlaces": "شهرها و شهرک‌ها",
     "twinTown": "شهر دوقلوی دیجیتال",
-    "twinTownNews": "اخبار شهر"
+    "twinTownNews": "اخبار شهر",
+    "aitherTwinsSpaces": "دوقلوها و فضاهای Aither"
   },
   "gtLean": {
     "title": "فعال‌سازی OSINT استنتاجی روی یک گره با منابع محدود؟",

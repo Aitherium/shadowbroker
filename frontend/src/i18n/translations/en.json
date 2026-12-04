@@ -225,7 +225,8 @@
     "civicCounties": "Counties",
     "civicPlaces": "Cities & towns",
     "twinTown": "Digital Twin Town",
-    "twinTownNews": "Town news"
+    "twinTownNews": "Town news",
+    "aitherTwinsSpaces": "Aither Twins & Spaces"
   },
   "gtLean": {
     "title": "Enable Derived OSINT on a lean node?",

@@ -725,6 +725,15 @@ export const RADIAL_LAYER_CATALOG: Record<keyof ActiveLayers, RadialLayerEntry> 
     source: 'AitherOS Civic',
     keywords: ['news', 'local', 'dispatches', 'twin town', 'civic'],
   },
+  aither_twins_spaces: {
+    key: 'aither_twins_spaces',
+    domain: 'civic_local',
+    shortLabel: 'TWINS',
+    label: 'Aither Twins & Spaces',
+    description: 'Live Constellation Digital Agent Twins & Spaces on Earth with DarkMatter 3D entry',
+    source: 'AitherOS · Live SSE',
+    keywords: ['aither', 'twins', 'spaces', 'darkmatter', 'town', 'agents', 'constellation', 'worlds'],
+  },
 };
 
 export const RADIAL_LAYERS: readonly RadialLayerEntry[] = Object.values(RADIAL_LAYER_CATALOG);
@@ -913,6 +922,7 @@ export const CIVIC_PRESET_KEYS: readonly (keyof ActiveLayers)[] = [
   'civic_congressional',
   'civic_counties',
   'twin_town',
+  'aither_twins_spaces',
 ];
 
 export function buildMinimalLayers(): ActiveLayers {

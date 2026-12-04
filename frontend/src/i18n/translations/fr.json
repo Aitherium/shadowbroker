@@ -225,7 +225,8 @@
     "civicCounties": "Comtés",
     "civicPlaces": "Villes et communes",
     "twinTown": "Ville jumelle numérique",
-    "twinTownNews": "Actualités de la ville"
+    "twinTownNews": "Actualités de la ville",
+    "aitherTwinsSpaces": "Jumeaux & Espaces Aither"
   },
   "gtLean": {
     "title": "Activer l'OSINT dérivé sur un nœud limité ?",

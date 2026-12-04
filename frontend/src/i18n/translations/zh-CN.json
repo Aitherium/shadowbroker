@@ -225,7 +225,8 @@
     "civicCounties": "县",
     "civicPlaces": "城市与城镇",
     "twinTown": "数字孪生城镇",
-    "twinTownNews": "城镇新闻"
+    "twinTownNews": "城镇新闻",
+    "aitherTwinsSpaces": "Aither 数字孪生与空间"
   },
   "gtLean": {
     "title": "在低配节点上启用衍生 OSINT？",

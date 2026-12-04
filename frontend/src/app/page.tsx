@@ -11,6 +11,7 @@ import MarketsPanel from '@/components/MarketsPanel';
 import FilterPanel from '@/components/FilterPanel';
 import FindLocateBar from '@/components/FindLocateBar';
 import UniverseTravel from '@/components/UniverseTravel';
+import AitherWorldsDrawer, { AitherWorldsButton } from '@/components/AitherWorldsDrawer';
 import { AGENT_CHAT_DEFAULT_CLOSED, agentChatDefaultRect } from '@/lib/agentChat/panelDefaults';
 import TopRightControls from '@/components/TopRightControls';
 import TimelinePanel from '@/components/TimelinePanel';
@@ -154,6 +155,7 @@ function DashboardInner() {
   const [rightOpen, setRightOpen] = useState(true);
   const [tickerOpen, setTickerOpen] = useState(true);
   const [radialOpen, setRadialOpen] = useState(false);
+  const [worldsOpen, setWorldsOpen] = useState(false);
   const [dockPrefsHydrated, setDockPrefsHydrated] = useState(false);
 
   // Persist UI panel states with viewport-safe map-first defaults
@@ -711,8 +713,12 @@ function DashboardInner() {
                   {t('brand.subtitle')}
                 </span>
               </div>
-              <div className="hidden sm:block">
+              <div className="hidden sm:flex items-center gap-1.5">
                 <UniverseTravel />
+                <AitherWorldsButton
+                  open={worldsOpen}
+                  onClick={() => setWorldsOpen((v) => !v)}
+                />
               </div>
             </motion.div>
 
@@ -1372,6 +1378,13 @@ function DashboardInner() {
         />
 
         <InfonetLeaveConfirm />
+
+        {/* AITHER MY WORLDS (PRIVATE & FAMILY) + CREATE WORLD DRAWER */}
+        <AitherWorldsDrawer
+          open={worldsOpen}
+          onOpenChange={setWorldsOpen}
+          onFlyTo={(lat, lng, zoom) => setFlyToLocation({ lat, lng, zoom: zoom ?? 11, ts: Date.now() })}
+        />
 
         {/* BACKEND DISCONNECTED BANNER */}
         {backendStatus === 'disconnected' && (

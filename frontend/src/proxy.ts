@@ -74,7 +74,9 @@ function isPrivilegedApiPath(pathname: string): boolean {
     path === '/api/sar/mode-b' ||
     path.startsWith('/api/sar/mode-b/') ||
     path === '/api/sar/aois' ||
-    path.startsWith('/api/sar/aois/')
+    path.startsWith('/api/sar/aois/') ||
+    path === '/api/aither-worlds' ||
+    path.startsWith('/api/aither-worlds/')
   );
 }
 

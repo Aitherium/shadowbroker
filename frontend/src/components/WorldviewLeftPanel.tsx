@@ -52,6 +52,7 @@ import RoadCorridorLayerControls from '@/components/RoadCorridorLayerControls';
 import CivicCoverageBadge from '@/components/CivicCoverageBadge';
 import CivicZoomHint from '@/components/CivicZoomHint';
 import TwinTownChip from '@/components/TwinTownChip';
+import { AITHER_GEO_PINS_COUNT_EVENT, getAitherGeoPinsCount } from '@/lib/aitherGeoPins';
 import { API_BASE } from '@/lib/api';
 import { useLiveUamapScraperOptIn } from '@/hooks/useLiveUamapScraperOptIn';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
@@ -143,6 +144,7 @@ const FRESHNESS_MAP: Record<string, string> = {
   civic_places: '',
   twin_town: '',
   twin_town_news: '',
+  aither_twins_spaces: '',
 };
 
 // POTUS fleet ICAO hex codes for client-side filtering
@@ -1018,6 +1020,16 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
     return { meshtasticCount: mesh, aprsCount: aprs };
   }, [data?.sigint, data?.sigint_totals]);
 
+  const [aitherGeoPinCount, setAitherGeoPinCount] = useState<number | null>(() =>
+    getAitherGeoPinsCount(),
+  );
+  useEffect(() => {
+    const sync = () => setAitherGeoPinCount(getAitherGeoPinsCount());
+    sync();
+    window.addEventListener(AITHER_GEO_PINS_COUNT_EVENT, sync);
+    return () => window.removeEventListener(AITHER_GEO_PINS_COUNT_EVENT, sync);
+  }, []);
+
   const stopMeshtasticScanPoll = useCallback(() => {
     if (meshtasticScanPollRef.current) {
       clearInterval(meshtasticScanPollRef.current);
@@ -1436,6 +1448,13 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
       label: t('layers.civic').toUpperCase(),
       icon: Landmark,
       layers: [
+        {
+          id: 'aither_twins_spaces',
+          name: t('layers.aitherTwinsSpaces'),
+          source: 'AitherOS · Live Twins & Spaces (Earth)',
+          count: aitherGeoPinCount,
+          icon: Globe,
+        },
         {
           id: 'civic_alpr',
           name: t('layers.civicAlpr'),
