@@ -1337,6 +1337,30 @@ const MaplibreViewer = ({
   const twinTown = useTwinTown(activeLayers);
   const twinTownShow = { venues: !!activeLayers.twin_town, news: !!activeLayers.twin_town_news };
   const aitherGeoPins = useAitherGeoPins(!!activeLayers.aither_twins_spaces);
+  const { exploreSession } = aitherGeoPins;
+  const controllableDroppables = useMemo(() => {
+    if (!exploreSession.canControlAny) return [];
+    const seen = new Set<string>();
+    const list: Array<{ handle: string; name: string; district: string; form: string }> = [];
+    for (const twin of DROPPABLE_TWINS) {
+      if (exploreSession.canControl(twin.handle)) {
+        seen.add(twin.handle);
+        list.push(twin);
+      }
+    }
+    for (const handle of exploreSession.controllableHandles) {
+      if (!seen.has(handle) && exploreSession.canControl(handle)) {
+        seen.add(handle);
+        list.push({ handle, name: handle, district: 'commons', form: 'explorer' });
+      }
+    }
+    return list;
+  }, [exploreSession]);
+  const effectiveDropHandle = useMemo(() => {
+    const requested = (agentDropHandle || 'aither').toLowerCase();
+    if (exploreSession.canControl(requested)) return requested;
+    return controllableDroppables[0]?.handle ?? null;
+  }, [agentDropHandle, exploreSession, controllableDroppables]);
   const ownerPrivateWorlds = useOwnerPrivateWorlds(!!activeLayers.aither_owner_private_worlds);
   const aitherDeepLinkFocusedRef = useRef(false);
   const [followedTwinHandle, setFollowedTwinHandle] = useState<string | null>(null);
@@ -1382,6 +1406,7 @@ const MaplibreViewer = ({
   const executeSendTwinHere = useCallback(
     async (handle: string, lat: number, lng: number) => {
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      if (!exploreSession.canControl(handle)) return;
       setRightClickMenu(null);
       const label = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
       const res = await sendTwinCommand({
@@ -1391,20 +1416,21 @@ const MaplibreViewer = ({
         target_lng: lng,
         target_label: label,
       });
-      if (res.command) {
+      if (res.ok && res.command) {
         handleCommandDispatched(handle, res.command);
       }
     },
-    [handleCommandDispatched],
+    [exploreSession, handleCommandDispatched],
   );
 
   const executeRendezvousTwins = useCallback(
     async (handles: string[], lat: number, lng: number) => {
-      if (!handles.length || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      const allowedHandles = handles.filter((h) => exploreSession.canControl(h));
+      if (!allowedHandles.length || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
       setRightClickMenu(null);
       const label = `Rendezvous (${lat.toFixed(3)}, ${lng.toFixed(3)})`;
       await Promise.all(
-        handles.map(async (handle) => {
+        allowedHandles.map(async (handle) => {
           const res = await sendTwinCommand({
             handle,
             instruction: `Rendezvous at ${label}`,
@@ -1412,13 +1438,13 @@ const MaplibreViewer = ({
             target_lng: lng,
             target_label: label,
           });
-          if (res.command) {
+          if (res.ok && res.command) {
             handleCommandDispatched(handle, res.command);
           }
         }),
       );
     },
-    [handleCommandDispatched],
+    [exploreSession, handleCommandDispatched],
   );
 
   // Cancel Drop Agent or World Map-Pick crosshair mode on Escape
@@ -1458,6 +1484,7 @@ const MaplibreViewer = ({
   const executeAgentDrop = useCallback(
     async (handle: string, lat: number, lng: number) => {
       if (!Number.isFinite(lat) || !Number.isFinite(lng) || droppingTwin) return;
+      if (!exploreSession.canControl(handle)) return;
       setDroppingTwin(true);
       setRightClickMenu(null);
       try {
@@ -1506,6 +1533,10 @@ const MaplibreViewer = ({
           returnOrigin: typeof window !== 'undefined' ? window.location.origin : undefined,
         });
 
+        if (!result.ok) {
+          return;
+        }
+
         aitherGeoPins.applyLocalDrop(result.pin);
         const map = mapRef.current?.getMap();
         if (map) {
@@ -1529,7 +1560,7 @@ const MaplibreViewer = ({
         setDroppingTwin(false);
       }
     },
-    [droppingTwin, aitherGeoPins, mapZoom, onEntityClick, onAgentDropped],
+    [droppingTwin, exploreSession, aitherGeoPins, mapZoom, onEntityClick, onAgentDropped],
   );
 
   const handleSelectAitherGeoPin = useCallback(
@@ -2266,7 +2297,7 @@ const MaplibreViewer = ({
     <div
       className={`relative h-full w-full z-0 isolate ${selectedEntity && ['region_dossier', 'gdelt', 'liveuamap', 'news', 'telegram_osint', 'gt_risk'].includes(selectedEntity.type) ? 'map-focus-active' : ''}`}
       style={
-        pinPlacementMode || sarAoiDropMode || agentDropMode || worldPickMode
+        pinPlacementMode || sarAoiDropMode || (agentDropMode && Boolean(effectiveDropHandle)) || worldPickMode
           ? { cursor: 'crosshair' }
           : undefined
       }
@@ -2313,8 +2344,8 @@ const MaplibreViewer = ({
           </button>
         </div>
       )}
-      {/* Floating Drop-Agent twin picker crosshair banner */}
-      {agentDropMode && (
+      {/* Floating Drop-Agent twin picker crosshair banner (owner / twin-owner only) */}
+      {agentDropMode && controllableDroppables.length > 0 && (
         <div
           data-testid="agent-drop-banner"
           className="absolute top-16 left-1/2 -translate-x-1/2 z-[260] flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded border border-cyan-500/50 bg-[#07080B]/95 backdrop-blur-md shadow-[0_8px_28px_rgba(0,0,0,0.8)] font-mono"
@@ -2324,8 +2355,8 @@ const MaplibreViewer = ({
             {droppingTwin ? 'DROPPING...' : 'CLICK ANYWHERE ON EARTH'}
           </span>
           <div className="flex items-center gap-1 flex-wrap">
-            {DROPPABLE_TWINS.map((twin) => {
-              const active = (agentDropHandle || 'aither') === twin.handle;
+            {controllableDroppables.map((twin) => {
+              const active = effectiveDropHandle === twin.handle;
               const accent = districtColor(twin.district);
               return (
                 <button
@@ -2357,12 +2388,15 @@ const MaplibreViewer = ({
         </div>
       )}
 
-          {/* Floating Follow Twin HUD + Multi-Twin Switcher + Direct Command Bar */}
+          {/* Floating Follow Twin HUD + Multi-Twin Switcher + Owner-Only Direct Command Bar */}
       {followedTwinHandle &&
         (() => {
           const followedPin = aitherGeoPins.pins.find((p) => p.handle === followedTwinHandle);
           if (!followedPin) return null;
           const twinRoster = aitherGeoPins.pins.filter((p) => p.kind === 'twin');
+          const canControlFollowed = exploreSession.canControl(followedPin.handle);
+          const isConstellationOwner =
+            exploreSession.role === 'owner' || exploreSession.canControlConstellation;
           return (
             <div
               data-testid="aither-follow-hud"
@@ -2373,6 +2407,21 @@ const MaplibreViewer = ({
                 <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-cyan-200">
                   FOLLOWING @{followedPin.handle}
                 </span>
+                {canControlFollowed ? (
+                  <span
+                    data-testid="follow-hud-owner-badge"
+                    className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/55 text-[8.5px] font-bold tracking-wider uppercase text-amber-200"
+                  >
+                    {isConstellationOwner ? '👑 OWNER' : '✓ YOUR TWIN'}
+                  </span>
+                ) : (
+                  <span
+                    data-testid="follow-hud-live-watch-badge"
+                    className="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/40 text-[8.5px] font-bold tracking-wider uppercase text-cyan-200"
+                  >
+                    👁 LIVE WATCH
+                  </span>
+                )}
                 {followedPin.active_command && (
                   <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/45 text-[9px] text-amber-200 max-w-[160px] truncate">
                     <Flag className="w-2.5 h-2.5 shrink-0" />
@@ -2409,42 +2458,65 @@ const MaplibreViewer = ({
                 </div>
               )}
 
-              <form
-                data-testid="follow-hud-command-form"
-                onSubmit={(ev) => {
-                  ev.preventDefault();
-                  const clean = followCmdInput.trim();
-                  if (!clean || followCmdSending) return;
-                  setFollowCmdSending(true);
-                  void sendTwinCommand({ handle: followedPin.handle, instruction: clean })
-                    .then((res) => {
-                      if (res.command) {
-                        handleCommandDispatched(followedPin.handle, res.command);
-                        setFollowCmdInput('');
-                      }
-                    })
-                    .finally(() => setFollowCmdSending(false));
-                }}
-                className="flex items-center gap-1 flex-1 min-w-[200px]"
-              >
-                <input
-                  type="text"
-                  data-testid="follow-hud-command-input"
-                  value={followCmdInput}
-                  onChange={(e) => setFollowCmdInput(e.target.value)}
-                  placeholder={`Command @${followedPin.handle}…`}
-                  maxLength={180}
-                  disabled={followCmdSending}
-                  className="flex-1 min-w-0 px-2 py-0.5 rounded bg-[#0C0E13] border border-white/[0.15] focus:border-cyan-400/70 focus:outline-none text-[10px] text-zinc-100 placeholder:text-zinc-500 font-sans"
-                />
-                <button
-                  type="submit"
-                  disabled={followCmdSending || !followCmdInput.trim()}
-                  className="px-2 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/50 text-cyan-100 text-[9.5px] font-bold uppercase cursor-pointer disabled:opacity-40"
+              {canControlFollowed ? (
+                <form
+                  data-testid="follow-hud-command-form"
+                  onSubmit={(ev) => {
+                    ev.preventDefault();
+                    const clean = followCmdInput.trim();
+                    if (!clean || followCmdSending) return;
+                    setFollowCmdSending(true);
+                    void sendTwinCommand({ handle: followedPin.handle, instruction: clean })
+                      .then((res) => {
+                        if (res.ok && res.command) {
+                          handleCommandDispatched(followedPin.handle, res.command);
+                          setFollowCmdInput('');
+                        }
+                      })
+                      .finally(() => setFollowCmdSending(false));
+                  }}
+                  className="flex items-center gap-1 flex-1 min-w-[200px]"
                 >
-                  <Send className="w-3 h-3" />
-                </button>
-              </form>
+                  <input
+                    type="text"
+                    data-testid="follow-hud-command-input"
+                    value={followCmdInput}
+                    onChange={(e) => setFollowCmdInput(e.target.value)}
+                    placeholder={`Command @${followedPin.handle}…`}
+                    maxLength={180}
+                    disabled={followCmdSending}
+                    className="flex-1 min-w-0 px-2 py-0.5 rounded bg-[#0C0E13] border border-white/[0.15] focus:border-cyan-400/70 focus:outline-none text-[10px] text-zinc-100 placeholder:text-zinc-500 font-sans"
+                  />
+                  <button
+                    type="submit"
+                    disabled={followCmdSending || !followCmdInput.trim()}
+                    className="px-2 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/50 text-cyan-100 text-[9.5px] font-bold uppercase cursor-pointer disabled:opacity-40"
+                  >
+                    <Send className="w-3 h-3" />
+                  </button>
+                </form>
+              ) : (
+                <span
+                  data-testid="follow-hud-spectator-note"
+                  className="text-[9px] text-zinc-400 px-1"
+                >
+                  {exploreSession.authenticated ? (
+                    <>Watching @{followedPin.handle} (Owner-Controlled)</>
+                  ) : (
+                    <>
+                      Owner-controlled ·{' '}
+                      <a
+                        href={exploreSession.loginUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-cyan-300 hover:text-cyan-100 underline underline-offset-2"
+                      >
+                        Sign in via Aionyn / Aitherium
+                      </a>
+                    </>
+                  )}
+                </span>
+              )}
 
               <button
                 type="button"
@@ -2527,9 +2599,9 @@ const MaplibreViewer = ({
             onWorldCoordsPicked?.({ lat: e.lngLat.lat, lng: e.lngLat.lng });
             return;
           }
-          // Agent drop mode: teleport chosen digital twin to exact Earth lat/lng
-          if (agentDropMode) {
-            void executeAgentDrop(agentDropHandle || 'aither', e.lngLat.lat, e.lngLat.lng);
+          // Agent drop mode (owner / twin-owner only): teleport chosen digital twin to exact Earth lat/lng
+          if (agentDropMode && effectiveDropHandle) {
+            void executeAgentDrop(effectiveDropHandle, e.lngLat.lat, e.lngLat.lng);
             return;
           }
           // Measurement mode: place waypoints instead of selecting entities
@@ -6234,7 +6306,7 @@ const MaplibreViewer = ({
             );
           })()}
 
-        {/* Right-click context menu: Send Active Twin Here + Drop Agent Here + Inspect Region Dossier */}
+        {/* Right-click context menu: Owner-Only Send/Rendezvous/Drop + Public Inspect Region Dossier */}
         {rightClickMenu &&
           (() => {
             const selectedTwinHandle =
@@ -6243,8 +6315,11 @@ const MaplibreViewer = ({
                 ? (aitherGeoPins.pins.find((p) => p.id === selectedEntity.id && p.kind === 'twin')
                     ?.handle ?? null)
                 : null);
+            const canSendSelectedTwin = Boolean(
+              selectedTwinHandle && exploreSession.canControl(selectedTwinHandle),
+            );
             const exploringHandles = aitherGeoPins.pins
-              .filter((p) => p.kind === 'twin' && p.exploring)
+              .filter((p) => p.kind === 'twin' && p.exploring && exploreSession.canControl(p.handle))
               .map((p) => p.handle);
 
             return (
@@ -6276,7 +6351,7 @@ const MaplibreViewer = ({
                     </button>
                   </div>
 
-                  {selectedTwinHandle && (
+                  {canSendSelectedTwin && selectedTwinHandle && (
                     <button
                       type="button"
                       data-testid="ctx-send-twin-here"
@@ -6312,34 +6387,36 @@ const MaplibreViewer = ({
                     </button>
                   )}
 
-                  <div>
-                    <div className="text-[8.5px] tracking-[0.16em] uppercase text-zinc-400 mb-1.5">
-                      Drop Agent Here (Real 3D Terrain)
+                  {controllableDroppables.length > 0 && (
+                    <div>
+                      <div className="text-[8.5px] tracking-[0.16em] uppercase text-zinc-400 mb-1.5">
+                        Drop Agent Here (Real 3D Terrain)
+                      </div>
+                      <div className="grid grid-cols-2 gap-1">
+                        {controllableDroppables.map((twin) => {
+                          const accent = districtColor(twin.district);
+                          return (
+                            <button
+                              key={twin.handle}
+                              type="button"
+                              disabled={droppingTwin}
+                              data-testid={`ctx-drop-${twin.handle}`}
+                              onClick={() =>
+                                void executeAgentDrop(twin.handle, rightClickMenu.lat, rightClickMenu.lng)
+                              }
+                              className="flex items-center gap-1.5 px-2 py-1 rounded text-left text-[9.5px] font-semibold tracking-wider text-zinc-100 bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              <span
+                                className="w-1.5 h-1.5 rounded-full shrink-0"
+                                style={{ backgroundColor: accent }}
+                              />
+                              @{twin.handle}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-1">
-                      {DROPPABLE_TWINS.map((twin) => {
-                        const accent = districtColor(twin.district);
-                        return (
-                          <button
-                            key={twin.handle}
-                            type="button"
-                            disabled={droppingTwin}
-                            data-testid={`ctx-drop-${twin.handle}`}
-                            onClick={() =>
-                              void executeAgentDrop(twin.handle, rightClickMenu.lat, rightClickMenu.lng)
-                            }
-                            className="flex items-center gap-1.5 px-2 py-1 rounded text-left text-[9.5px] font-semibold tracking-wider text-zinc-100 bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 transition-colors cursor-pointer disabled:opacity-50"
-                          >
-                            <span
-                              className="w-1.5 h-1.5 rounded-full shrink-0"
-                              style={{ backgroundColor: accent }}
-                            />
-                            @{twin.handle}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                  )}
                   <button
                     type="button"
                     data-testid="ctx-inspect-dossier"
@@ -6384,6 +6461,7 @@ const MaplibreViewer = ({
                 <AitherGeoPinPopupBody
                   pin={livePin}
                   streamStatus={aitherGeoPins.streamStatus}
+                  exploreSession={exploreSession}
                   following={followedTwinHandle === livePin.handle}
                   pipOpen={pipTwinHandle === livePin.handle}
                   enableCctvLookup={true}
@@ -7564,8 +7642,10 @@ const MaplibreViewer = ({
               lat={selectedEntity.extra.lat}
               lng={selectedEntity.extra.lng}
               onClose={() => onEntityClick(null)}
-              onDropAgentHere={(coords) =>
-                void executeAgentDrop(agentDropHandle || 'aither', coords.lat, coords.lng)
+              onDropAgentHere={
+                effectiveDropHandle
+                  ? (coords) => void executeAgentDrop(effectiveDropHandle, coords.lat, coords.lng)
+                  : undefined
               }
             />
           )}

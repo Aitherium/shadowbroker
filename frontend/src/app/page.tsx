@@ -16,6 +16,11 @@ import AitherWorldsDrawer, {
   type AitherWorldMapPickPurpose,
   type AitherWorldPickedCoords,
 } from '@/components/AitherWorldsDrawer';
+import {
+  AITHER_EXPLORE_SESSION_EVENT,
+  getCachedExploreSession,
+  type AitherExploreSessionController,
+} from '@/lib/aitherGeoPins';
 import { AGENT_CHAT_DEFAULT_CLOSED, agentChatDefaultRect } from '@/lib/agentChat/panelDefaults';
 import TopRightControls from '@/components/TopRightControls';
 import TimelinePanel from '@/components/TimelinePanel';
@@ -161,8 +166,26 @@ function DashboardInner() {
   const [radialOpen, setRadialOpen] = useState(false);
   const [worldsOpen, setWorldsOpen] = useState(false);
   const [terrain3D, setTerrain3D] = useState(false);
+  const [exploreSession, setExploreSession] = useState<AitherExploreSessionController>(
+    getCachedExploreSession,
+  );
   const [agentDropMode, setAgentDropMode] = useState(false);
   const [agentDropHandle, setAgentDropHandle] = useState('aither');
+
+  useEffect(() => {
+    setExploreSession(getCachedExploreSession());
+    const onSession = (ev: Event) => {
+      const detail = (ev as CustomEvent<AitherExploreSessionController>).detail;
+      if (detail) {
+        setExploreSession(detail);
+        if (!detail.canControlAny) {
+          setAgentDropMode(false);
+        }
+      }
+    };
+    window.addEventListener(AITHER_EXPLORE_SESSION_EVENT, onSession);
+    return () => window.removeEventListener(AITHER_EXPLORE_SESSION_EVENT, onSession);
+  }, []);
   const [worldMapPickReq, setWorldMapPickReq] = useState<{
     purpose: AitherWorldMapPickPurpose;
     slug?: string;
@@ -760,32 +783,34 @@ function DashboardInner() {
                   open={worldsOpen}
                   onClick={() => setWorldsOpen((v) => !v)}
                 />
-                <button
-                  type="button"
-                  data-testid="drop-agent-button"
-                  onClick={() => {
-                    setAgentDropMode((prev) => {
-                      const next = !prev;
-                      if (next) {
-                        setActiveLayers((layers) =>
-                          layers.aither_twins_spaces
-                            ? layers
-                            : { ...layers, aither_twins_spaces: true },
-                        );
-                      }
-                      return next;
-                    });
-                  }}
-                  title="Drop a Digital Agent Twin anywhere on Earth to explore real 3D terrain"
-                  className={`pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded border font-mono text-[10px] font-bold tracking-[0.16em] uppercase transition-colors cursor-pointer ${
-                    agentDropMode
-                      ? 'bg-cyan-500/20 border-cyan-400/70 text-cyan-200 shadow-[0_0_14px_rgba(34,211,238,0.28)]'
-                      : 'bg-[#07080B]/85 border-white/15 text-zinc-200 hover:border-cyan-400/50 hover:text-cyan-200'
-                  }`}
-                >
-                  <Crosshair className="w-3 h-3" />
-                  <span>DROP AGENT</span>
-                </button>
+                {exploreSession.canControlAny && (
+                  <button
+                    type="button"
+                    data-testid="drop-agent-button"
+                    onClick={() => {
+                      setAgentDropMode((prev) => {
+                        const next = !prev;
+                        if (next) {
+                          setActiveLayers((layers) =>
+                            layers.aither_twins_spaces
+                              ? layers
+                              : { ...layers, aither_twins_spaces: true },
+                          );
+                        }
+                        return next;
+                      });
+                    }}
+                    title="Drop a Digital Agent Twin anywhere on Earth to explore real 3D terrain"
+                    className={`pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded border font-mono text-[10px] font-bold tracking-[0.16em] uppercase transition-colors cursor-pointer ${
+                      agentDropMode
+                        ? 'bg-cyan-500/20 border-cyan-400/70 text-cyan-200 shadow-[0_0_14px_rgba(34,211,238,0.28)]'
+                        : 'bg-[#07080B]/85 border-white/15 text-zinc-200 hover:border-cyan-400/50 hover:text-cyan-200'
+                    }`}
+                  >
+                    <Crosshair className="w-3 h-3" />
+                    <span>DROP AGENT</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   data-testid="terrain-3d-button"

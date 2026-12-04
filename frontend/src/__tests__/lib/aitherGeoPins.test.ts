@@ -20,6 +20,7 @@ import {
   pinsToGeoJSON,
   pinsToTrailsGeoJSON,
   sanitizeAitherGeoPinsPayload,
+  sanitizeExploreSession,
   sanitizeNearbyCctvList,
   sendTwinCommand,
 } from '@/lib/aitherGeoPins';
@@ -262,8 +263,9 @@ describe('aitherGeoPins sanitization & URL builders', () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       AITHER_EXPLORE_DROP_URL,
-      expect.objectContaining({ method: 'POST' }),
+      expect.objectContaining({ method: 'POST', credentials: 'include' }),
     );
+    expect(AITHER_EXPLORE_DROP_URL).toBe('/api/aither-explore/drop');
     expect(result.persisted).toBe(true);
     expect(result.pin.handle).toBe('demiurge');
     expect(result.pin.elevation_m).toBeCloseTo(248.7, 1);
@@ -431,8 +433,9 @@ describe('aitherGeoPins sanitization & URL builders', () => {
     });
     expect(fetchMock).toHaveBeenCalledWith(
       `${AITHER_EXPLORE_BASE_URL}/aither/command`,
-      expect.objectContaining({ method: 'POST' }),
+      expect.objectContaining({ method: 'POST', credentials: 'include' }),
     );
+    expect(AITHER_EXPLORE_BASE_URL).toBe('/api/aither-explore');
     expect(res.ok).toBe(true);
     expect(res.command?.target_label).toBe('Coit Tower');
     expect(res.command?.target_lat).toBeCloseTo(37.8024, 4);
@@ -549,7 +552,7 @@ describe('aitherGeoPins sanitization & URL builders', () => {
     expect(cancelRes.ok).toBe(true);
     expect(delMock).toHaveBeenCalledWith(
       `${AITHER_EXPLORE_BASE_URL}/aither/command`,
-      expect.objectContaining({ method: 'DELETE' }),
+      expect.objectContaining({ method: 'DELETE', credentials: 'include' }),
     );
 
     // PiP postMessage strict origin validation
@@ -563,5 +566,62 @@ describe('aitherGeoPins sanitization & URL builders', () => {
 
     const embedUrl = new URL(buildDarkMatterWorldUrl(pins[0], { explore: true, embed: true }));
     expect(embedUrl.searchParams.get('embed')).toBe('1');
+  });
+
+  it('enforces fail-closed spectator / member / owner RBAC in sanitizeExploreSession and refuses optimistic drop/command on 401/403', async () => {
+    const anon = sanitizeExploreSession(null);
+    expect(anon.authenticated).toBe(false);
+    expect(anon.role).toBe('spectator');
+    expect(anon.canControlAny).toBe(false);
+    expect(anon.canControl('aither')).toBe(false);
+
+    const member = sanitizeExploreSession({
+      authenticated: true,
+      role: 'member',
+      username: 'alice',
+      controllable_handles: ['alice-twin'],
+      can_control_constellation: false,
+    });
+    expect(member.authenticated).toBe(true);
+    expect(member.role).toBe('member');
+    expect(member.canControlAny).toBe(true);
+    expect(member.canControl('alice-twin')).toBe(true);
+    expect(member.canControl('aither')).toBe(false);
+
+    const owner = sanitizeExploreSession({
+      authenticated: true,
+      role: 'owner',
+      username: 'david',
+      controllable_handles: ['aither', 'demiurge'],
+      can_control_constellation: true,
+    });
+    expect(owner.canControlAny).toBe(true);
+    expect(owner.canControl('aither')).toBe(true);
+    expect(owner.canControl('lyra')).toBe(true);
+
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: 'Authentication required' }), { status: 401 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: 'Only verified owner may control @aither' }), {
+          status: 403,
+        }),
+      );
+
+    const deniedDrop = await dropTwinAtLocation({
+      handle: 'aither',
+      lat: 37.7544,
+      lng: -122.4477,
+    });
+    expect(deniedDrop.ok).toBe(false);
+    expect(deniedDrop.persisted).toBe(false);
+
+    const deniedCmd = await sendTwinCommand({
+      handle: 'aither',
+      instruction: 'Walk to Coit Tower',
+    });
+    expect(deniedCmd.ok).toBe(false);
+    expect(deniedCmd.command).toBeNull();
   });
 });

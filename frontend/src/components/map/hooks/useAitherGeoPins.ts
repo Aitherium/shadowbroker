@@ -12,9 +12,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AITHER_EXPLORE_SESSION_URL,
   AITHER_GEO_PINS_URL,
   AITHER_TOWN_STREAM_URL,
   AITHER_TWIN_DROPPED_EVENT,
+  DEFAULT_EXPLORE_SESSION,
   applyDroppedPinOptimistic,
   applyLocalCancelCommandOptimistic,
   applyLocalCommandOptimistic,
@@ -29,8 +31,11 @@ import {
   pinsToTrailsGeoJSON,
   sanitizeAitherGeoPinsPayload,
   sanitizeAitherText,
+  sanitizeExploreSession,
   setAitherGeoPinsCount,
+  setCachedExploreSession,
   type AitherActiveCommand,
+  type AitherExploreSessionController,
   type AitherGeoPin,
 } from '@/lib/aitherGeoPins';
 
@@ -52,6 +57,7 @@ export interface AitherGeoPinsState {
   streamStatus: AitherStreamStatus;
   error: string | null;
   updatedAt: string | null;
+  exploreSession: AitherExploreSessionController;
   arrivalNotice: AitherArrivalNotice | null;
   dismissArrivalNotice: () => void;
   applyLocalDrop: (pin: AitherGeoPin) => void;
@@ -81,7 +87,39 @@ export function useAitherGeoPins(enabled: boolean): AitherGeoPinsState {
   const [streamStatus, setStreamStatus] = useState<AitherStreamStatus>('idle');
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+  const [exploreSession, setExploreSession] = useState<AitherExploreSessionController>(
+    DEFAULT_EXPLORE_SESSION,
+  );
   const [arrivalNotice, setArrivalNotice] = useState<AitherArrivalNotice | null>(null);
+
+  // Detect AitherIdentity / Aionyn session on mount via same-origin fail-closed proxy (always HTTP 200)
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+    fetch(AITHER_EXPLORE_SESSION_URL, {
+      credentials: 'include',
+      cache: 'no-store',
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        const parsed = sanitizeExploreSession(data);
+        setExploreSession(parsed);
+        setCachedExploreSession(parsed);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        const fallback = sanitizeExploreSession(null);
+        setExploreSession(fallback);
+        setCachedExploreSession(fallback);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, []);
 
   const dismissArrivalNotice = useCallback(() => setArrivalNotice(null), []);
 
@@ -323,6 +361,7 @@ export function useAitherGeoPins(enabled: boolean): AitherGeoPinsState {
     streamStatus,
     error,
     updatedAt,
+    exploreSession,
     arrivalNotice,
     dismissArrivalNotice,
     applyLocalDrop,

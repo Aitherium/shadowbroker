@@ -17,11 +17,15 @@ export const AITHER_GEO_PINS_URL =
 export const AITHER_TOWN_STREAM_URL =
   process.env.NEXT_PUBLIC_AITHER_TOWN_STREAM_URL || 'https://api.aitherium.com/api/town/stream';
 
-export const AITHER_EXPLORE_DROP_URL =
-  process.env.NEXT_PUBLIC_AITHER_EXPLORE_DROP_URL || 'https://api.aitherium.com/api/town/explore/drop';
-
 export const AITHER_EXPLORE_BASE_URL =
-  AITHER_EXPLORE_DROP_URL.replace(/\/drop\/?$/, '');
+  process.env.NEXT_PUBLIC_AITHER_EXPLORE_PROXY_BASE || '/api/aither-explore';
+
+export const AITHER_EXPLORE_DROP_URL = `${AITHER_EXPLORE_BASE_URL.replace(/\/+$/, '')}/drop`;
+
+export const AITHER_EXPLORE_SESSION_URL = `${AITHER_EXPLORE_BASE_URL.replace(/\/+$/, '')}/session`;
+
+export const AITHER_EXPLORE_SESSION_EVENT = 'sb:aither-explore-session';
+export const AITHER_APP_LOGIN_URL = 'https://app.aitherium.com/login';
 
 export const AITHER_DARKMATTER_TOWN_BASE =
   process.env.NEXT_PUBLIC_DARKMATTER_TOWN_URL || 'https://town.aitherium.com/';
@@ -1147,20 +1151,163 @@ export function interpolatePinPose(
   return { lat, lng, heading };
 }
 
-/** Cancel an active mission via `DELETE https://api.aitherium.com/api/town/explore/{handle}/command`. */
+export type AitherExploreRole = 'owner' | 'member' | 'spectator';
+
+export interface AitherExploreSession {
+  authenticated: boolean;
+  role: AitherExploreRole;
+  userId: string | null;
+  username: string | null;
+  aionynProfileUrl: string | null;
+  controllableHandles: string[];
+  canControlConstellation: boolean;
+  loginUrl: string;
+  loaded: boolean;
+}
+
+export interface AitherExploreSessionController extends AitherExploreSession {
+  canControl: (handle: string) => boolean;
+  canControlAny: boolean;
+}
+
+const CONSTELLATION_HANDLES = new Set([
+  'aither',
+  'demiurge',
+  'lyra',
+  'atlas',
+  'hera',
+  'vera',
+  'david',
+  'openaw',
+  'aionyn',
+  'wesyn',
+  'eusyra',
+]);
+
+export function buildExploreSessionController(
+  session: AitherExploreSession,
+): AitherExploreSessionController {
+  const handleSet = new Set(session.controllableHandles.map((h) => h.toLowerCase()));
+  const canControl = (handle: string): boolean => {
+    if (!session.authenticated || session.role === 'spectator') return false;
+    const clean = sanitizeHandle(handle);
+    if (!clean) return false;
+    if (session.role === 'owner' || session.canControlConstellation) {
+      return CONSTELLATION_HANDLES.has(clean) || handleSet.has(clean);
+    }
+    return handleSet.has(clean);
+  };
+  const canControlAny =
+    session.authenticated &&
+    session.role !== 'spectator' &&
+    (session.role === 'owner' ||
+      session.canControlConstellation ||
+      session.controllableHandles.length > 0);
+  return { ...session, canControl, canControlAny };
+}
+
+export const DEFAULT_EXPLORE_SESSION: AitherExploreSessionController =
+  buildExploreSessionController({
+    authenticated: false,
+    role: 'spectator',
+    userId: null,
+    username: null,
+    aionynProfileUrl: null,
+    controllableHandles: [],
+    canControlConstellation: false,
+    loginUrl: AITHER_APP_LOGIN_URL,
+    loaded: false,
+  });
+
+export function sanitizeExploreSession(raw: unknown): AitherExploreSessionController {
+  if (!raw || typeof raw !== 'object') {
+    return buildExploreSessionController({ ...DEFAULT_EXPLORE_SESSION, loaded: true });
+  }
+  const r = raw as Record<string, unknown>;
+  const authenticated = Boolean(r.authenticated);
+  const rawRole = sanitizeAitherText(r.role, 24).toLowerCase();
+  const role: AitherExploreRole = !authenticated
+    ? 'spectator'
+    : rawRole === 'owner'
+      ? 'owner'
+      : rawRole === 'member'
+        ? 'member'
+        : 'spectator';
+  const rawHandles = Array.isArray(r.controllable_handles) ? r.controllable_handles : [];
+  const controllableHandles = Array.from(
+    new Set(
+      rawHandles
+        .map((h) => sanitizeHandle(h))
+        .filter((h): h is string => Boolean(h)),
+    ),
+  );
+  const canControlConstellation =
+    authenticated && (role === 'owner' || Boolean(r.can_control_constellation));
+  const rawLogin = typeof r.login_url === 'string' ? r.login_url.trim() : '';
+  let loginUrl = AITHER_APP_LOGIN_URL;
+  if (rawLogin) {
+    try {
+      const u = new URL(rawLogin);
+      if (u.protocol === 'https:' || u.protocol === 'http:') loginUrl = u.toString();
+    } catch {
+      /* keep default */
+    }
+  }
+  const rawAionyn = typeof r.aionyn_profile_url === 'string' ? r.aionyn_profile_url.trim() : '';
+  let aionynProfileUrl: string | null = null;
+  if (rawAionyn) {
+    try {
+      const u = new URL(rawAionyn);
+      if (u.protocol === 'https:' || u.protocol === 'http:') aionynProfileUrl = u.toString();
+    } catch {
+      /* ignore */
+    }
+  }
+  return buildExploreSessionController({
+    authenticated,
+    role,
+    userId: sanitizeAitherText(r.user_id, 80) || null,
+    username: sanitizeAitherText(r.username, 64) || null,
+    aionynProfileUrl,
+    controllableHandles,
+    canControlConstellation,
+    loginUrl,
+    loaded: true,
+  });
+}
+
+let cachedExploreSession: AitherExploreSessionController = DEFAULT_EXPLORE_SESSION;
+
+export function getCachedExploreSession(): AitherExploreSessionController {
+  return cachedExploreSession;
+}
+
+export function setCachedExploreSession(next: AitherExploreSessionController): void {
+  cachedExploreSession = next;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent<AitherExploreSessionController>(AITHER_EXPLORE_SESSION_EVENT, {
+        detail: next,
+      }),
+    );
+  }
+}
+
+/** Cancel an active mission via fail-closed same-origin `DELETE /api/aither-explore/{handle}/command`. */
 export async function cancelTwinCommand(
   handle: string,
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; status?: number; error?: string }> {
   const cleanHandle = sanitizeHandle(handle);
   if (!cleanHandle) return { ok: false, error: 'Invalid twin handle' };
   const url = `${AITHER_EXPLORE_BASE_URL}/${encodeURIComponent(cleanHandle)}/command`;
   try {
     const res = await fetch(url, {
       method: 'DELETE',
+      credentials: 'include',
       headers: { Accept: 'application/json' },
     });
-    if (!res.ok) return { ok: false, error: `Cancel HTTP ${res.status}` };
-    return { ok: true };
+    if (!res.ok) return { ok: false, status: res.status, error: `Cancel HTTP ${res.status}` };
+    return { ok: true, status: res.status };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Cancel network error' };
   }
@@ -1285,6 +1432,7 @@ export async function sendTwinCommand(params: {
   try {
     const res = await fetch(url, {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
         instruction,
@@ -1298,11 +1446,13 @@ export async function sendTwinCommand(params: {
       }),
     });
     if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      const detail = typeof errBody.detail === 'string' ? errBody.detail : `Command HTTP ${res.status}`;
       return {
         ok: false,
-        command: targetLat !== null && targetLng !== null ? fallbackCmd : null,
+        command: null,
         persisted: false,
-        error: `Command HTTP ${res.status}`,
+        error: detail,
       };
     }
     const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
@@ -1312,7 +1462,7 @@ export async function sendTwinCommand(params: {
   } catch (err) {
     return {
       ok: false,
-      command: targetLat !== null && targetLng !== null ? fallbackCmd : null,
+      command: null,
       persisted: false,
       error: err instanceof Error ? err.message : 'Command network error',
     };
@@ -1384,6 +1534,7 @@ export async function dropTwinAtLocation(params: {
   try {
     const res = await fetch(AITHER_EXPLORE_DROP_URL, {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
         handle,
@@ -1395,12 +1546,14 @@ export async function dropTwinAtLocation(params: {
       }),
     });
     if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      const detail = typeof errBody.detail === 'string' ? errBody.detail : `Drop endpoint HTTP ${res.status}`;
       return {
-        ok: true,
+        ok: false,
         pin: fallbackPin,
         townUrl: fallbackPin.darkmatter_url,
         persisted: false,
-        error: `Drop endpoint HTTP ${res.status}`,
+        error: detail,
       };
     }
     const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
@@ -1445,7 +1598,7 @@ export async function dropTwinAtLocation(params: {
     return { ok: true, pin: mergedPin, townUrl, persisted: true };
   } catch (err) {
     return {
-      ok: true,
+      ok: false,
       pin: fallbackPin,
       townUrl: fallbackPin.darkmatter_url,
       persisted: false,

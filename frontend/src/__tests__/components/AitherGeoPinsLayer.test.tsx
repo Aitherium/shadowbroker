@@ -10,6 +10,7 @@ import {
   applyTwinCommandUpdate,
   applyTwinReactionUpdate,
   sanitizeAitherGeoPinsPayload,
+  sanitizeExploreSession,
 } from '@/lib/aitherGeoPins';
 import { extractOwnerPrivatePins, ownerPrivatePinsToGeoJSON } from '@/lib/aitherWorlds';
 
@@ -200,16 +201,26 @@ describe('AitherGeoPinPopupBody', () => {
     const onCommandSent = vi.fn();
     const onCommandCancelled = vi.fn();
     const onOpenPip = vi.fn();
+    const ownerSession = sanitizeExploreSession({
+      authenticated: true,
+      role: 'owner',
+      username: 'david',
+      controllable_handles: ['aither'],
+      can_control_constellation: true,
+    });
     render(
       <AitherGeoPinPopupBody
         pin={commanded[0]}
         streamStatus="live"
+        exploreSession={ownerSession}
         onCommandSent={onCommandSent}
         onCommandCancelled={onCommandCancelled}
         onOpenPip={onOpenPip}
       />,
     );
 
+    expect(screen.getByTestId('aither-owner-badge').textContent).toContain('OWNER');
+    expect(screen.queryByTestId('aither-live-watch-badge')).toBeNull();
     expect(screen.getByTestId('aither-active-command').textContent).toContain('Lindenhof');
     expect(screen.getByTestId('aither-nearby-pois').textContent).toContain('Bahnhofbrücke');
 
@@ -228,8 +239,8 @@ describe('AitherGeoPinPopupBody', () => {
       );
     });
     expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining('/aither/command'),
-      expect.objectContaining({ method: 'POST' }),
+      '/api/aither-explore/aither/command',
+      expect.objectContaining({ method: 'POST', credentials: 'include' }),
     );
 
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
@@ -237,6 +248,102 @@ describe('AitherGeoPinPopupBody', () => {
     await waitFor(() => {
       expect(onCommandCancelled).toHaveBeenCalledWith('aither');
     });
+  });
+
+  it('hides command & cancel controls for spectators and signed-in non-owners while keeping LIVE WATCH observation intact', () => {
+    const { pins } = sanitizeAitherGeoPinsPayload({
+      pins: [
+        {
+          id: 'twin:aither',
+          handle: 'aither',
+          name: 'Aither',
+          kind: 'twin',
+          district: 'civic',
+          lat: 37.7544,
+          lng: -122.4477,
+          city: 'Twin Peaks',
+          mood: 'curious',
+          stage: 'live',
+          form: 'luminary',
+          status_line: 'Watching the bay',
+          pois: [{ name: 'Sutro Tower', category: 'landmark', distance_km: 0.7 }],
+        },
+      ],
+    });
+    const commanded = applyTwinCommandUpdate(pins, {
+      handle: 'aither',
+      command_id: 'cmd-spec-1',
+      instruction: 'Walk to Golden Gate Bridge',
+      target_lat: 37.8199,
+      target_lng: -122.4783,
+      target_label: 'Golden Gate Bridge',
+    });
+
+    // 1. Anonymous spectator
+    const { rerender } = render(
+      <AitherGeoPinPopupBody
+        pin={commanded[0]}
+        streamStatus="live"
+        onToggleFollow={vi.fn()}
+        onOpenPip={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('aither-live-watch-badge').textContent).toContain('LIVE WATCH');
+    expect(screen.queryByTestId('aither-owner-badge')).toBeNull();
+    expect(screen.queryByTestId('aither-command-form')).toBeNull();
+    expect(screen.queryByTestId('aither-command-cancel')).toBeNull();
+    expect(screen.getByTestId('aither-spectator-notice').textContent).toContain('Owner-controlled');
+    expect(
+      (screen.getByTestId('aither-spectator-login-link') as HTMLAnchorElement).href,
+    ).toBe('https://app.aitherium.com/login');
+
+    // Read-only observation remains 100% available
+    expect(screen.getByTestId('aither-active-command').textContent).toContain('Golden Gate Bridge');
+    expect(screen.getByTestId('follow-twin-btn')).toBeTruthy();
+    expect(screen.getByTestId('open-darkmatter-pip-btn')).toBeTruthy();
+    expect(screen.getByTestId('enter-darkmatter-btn')).toBeTruthy();
+    expect(screen.getByTestId('aither-nearby-pois').textContent).toContain('Sutro Tower');
+
+    // 2. Signed-in non-owner Aionyn member watching @aither
+    const nonOwnerMember = sanitizeExploreSession({
+      authenticated: true,
+      role: 'member',
+      username: 'alice',
+      controllable_handles: ['alice-twin'],
+      can_control_constellation: false,
+    });
+    rerender(
+      <AitherGeoPinPopupBody
+        pin={commanded[0]}
+        streamStatus="live"
+        exploreSession={nonOwnerMember}
+        onToggleFollow={vi.fn()}
+        onOpenPip={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('aither-live-watch-badge').textContent).toContain('LIVE WATCH');
+    expect(screen.queryByTestId('aither-command-form')).toBeNull();
+    expect(screen.queryByTestId('aither-command-cancel')).toBeNull();
+    expect(screen.getByTestId('aither-spectator-notice').textContent).toContain(
+      'Watching @aither (Owner-Controlled)',
+    );
+    expect(screen.queryByTestId('aither-spectator-login-link')).toBeNull();
+
+    // 3. Same Aionyn member viewing THEIR OWN twin -> unlocked with ✓ YOUR TWIN
+    const ownPin = { ...commanded[0], id: 'twin:alice-twin', handle: 'alice-twin', name: 'Alice Twin' };
+    rerender(
+      <AitherGeoPinPopupBody
+        pin={ownPin}
+        streamStatus="live"
+        exploreSession={nonOwnerMember}
+        onToggleFollow={vi.fn()}
+        onOpenPip={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('aither-owner-badge').textContent).toContain('YOUR TWIN');
+    expect(screen.getByTestId('aither-command-form')).toBeTruthy();
+    expect(screen.getByTestId('aither-command-cancel')).toBeTruthy();
   });
 });
 

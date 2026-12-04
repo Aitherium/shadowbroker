@@ -38,6 +38,7 @@ import {
 import { API_BASE } from '@/lib/api';
 import {
   AITHER_GEO_PIN_ENTITY_TYPE,
+  DEFAULT_EXPLORE_SESSION,
   buildDarkMatterWorldUrl,
   buildRelayUrl,
   buildSpaceUrl,
@@ -51,6 +52,7 @@ import {
   sanitizeNearbyPoiList,
   sendTwinCommand,
   type AitherActiveCommand,
+  type AitherExploreSessionController,
   type AitherGeoPin,
   type AitherNearbyCctv,
   type AitherNearbyPoi,
@@ -494,6 +496,7 @@ export default function AitherGeoPinsLayer({
 export interface AitherGeoPinPopupBodyProps {
   pin: AitherGeoPin;
   streamStatus?: AitherGeoPinsState['streamStatus'];
+  exploreSession?: AitherExploreSessionController;
   following?: boolean;
   pipOpen?: boolean;
   enableCctvLookup?: boolean;
@@ -510,6 +513,7 @@ const CCTV_REFRESH_MS = 30_000;
 export function AitherGeoPinPopupBody({
   pin,
   streamStatus,
+  exploreSession = DEFAULT_EXPLORE_SESSION,
   following = false,
   pipOpen = false,
   enableCctvLookup = false,
@@ -531,6 +535,9 @@ export function AitherGeoPinPopupBody({
   const relayUrl = buildRelayUrl(pin);
   const monogram = pinMonogram(pin);
   const isSpace = pin.kind === 'space';
+  const canControlThisTwin = !isSpace && exploreSession.canControl(pin.handle);
+  const isConstellationOwner =
+    exploreSession.role === 'owner' || exploreSession.canControlConstellation;
 
   const pinCctv = pin.reaction?.nearby_cctv?.length
     ? pin.reaction.nearby_cctv
@@ -737,6 +744,22 @@ export function AitherGeoPinPopupBody({
             >
               {isSpace ? 'SPACE' : 'TWIN'}
             </span>
+            {!isSpace &&
+              (canControlThisTwin ? (
+                <span
+                  data-testid="aither-owner-badge"
+                  className="px-1 py-[1px] rounded text-[7.5px] font-bold tracking-wider uppercase bg-amber-500/20 border border-amber-400/55 text-amber-200 shrink-0"
+                >
+                  {isConstellationOwner ? '👑 OWNER' : '✓ YOUR TWIN'}
+                </span>
+              ) : (
+                <span
+                  data-testid="aither-live-watch-badge"
+                  className="px-1 py-[1px] rounded text-[7.5px] font-bold tracking-wider uppercase bg-cyan-500/15 border border-cyan-400/40 text-cyan-200 shrink-0"
+                >
+                  👁 LIVE WATCH
+                </span>
+              ))}
           </div>
           <div className="text-[10px] text-zinc-400 flex items-center gap-1.5 mt-0.5">
             <span>@{pin.handle}</span>
@@ -926,7 +949,7 @@ export function AitherGeoPinPopupBody({
         </div>
       )}
 
-      {/* Active Command Mission + Direct Natural-Language Command Input + History */}
+      {/* Active Command Mission + Owner-Only Command Input + Read-Only Spectator Notice */}
       {!isSpace && (
         <div className="mb-2 space-y-1.5">
           {pin.active_command && (
@@ -940,54 +963,86 @@ export function AitherGeoPinPopupBody({
                   Mission: {pin.active_command.target_label || pin.active_command.instruction}
                 </span>
               </span>
-              <button
-                type="button"
-                data-testid="aither-command-cancel"
-                disabled={commandCancelling}
-                onClick={() => void handleCommandCancel()}
-                title="Cancel active mission"
-                className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-500/20 hover:bg-red-500/35 border border-red-400/50 text-[8.5px] font-bold uppercase tracking-wider text-red-200 cursor-pointer disabled:opacity-40"
+              {canControlThisTwin && (
+                <button
+                  type="button"
+                  data-testid="aither-command-cancel"
+                  disabled={commandCancelling}
+                  onClick={() => void handleCommandCancel()}
+                  title="Cancel active mission"
+                  className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-500/20 hover:bg-red-500/35 border border-red-400/50 text-[8.5px] font-bold uppercase tracking-wider text-red-200 cursor-pointer disabled:opacity-40"
+                >
+                  <X size={9} />
+                  Cancel
+                </button>
+              )}
+            </div>
+          )}
+
+          {canControlThisTwin ? (
+            <>
+              <form
+                data-testid="aither-command-form"
+                onSubmit={(ev) => void handleCommandSubmit(ev)}
+                className="flex items-center gap-1"
               >
-                <X size={9} />
-                Cancel
-              </button>
-            </div>
-          )}
-          <form
-            data-testid="aither-command-form"
-            onSubmit={(ev) => void handleCommandSubmit(ev)}
-            className="flex items-center gap-1"
-          >
-            <input
-              type="text"
-              data-testid="aither-command-input"
-              value={commandInput}
-              onChange={(e) => setCommandInput(e.target.value)}
-              placeholder={`Command @${pin.handle}… (Walk to Golden Gate Bridge)`}
-              maxLength={180}
-              disabled={commandSending}
-              className="flex-1 min-w-0 px-2 py-1 rounded bg-[#0C0E13] border border-white/[0.14] focus:border-cyan-400/70 focus:outline-none text-[10px] text-zinc-100 placeholder:text-zinc-500 font-sans"
-            />
-            <button
-              type="submit"
-              data-testid="aither-command-submit"
-              disabled={commandSending || !commandInput.trim()}
-              title={`Send command to @${pin.handle}`}
-              className="shrink-0 inline-flex items-center justify-center px-2 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/50 text-cyan-100 text-[9.5px] font-bold uppercase tracking-wider disabled:opacity-40 cursor-pointer"
-            >
-              <Send size={10} />
-            </button>
-          </form>
-          {commandFeedback && (
+                <input
+                  type="text"
+                  data-testid="aither-command-input"
+                  value={commandInput}
+                  onChange={(e) => setCommandInput(e.target.value)}
+                  placeholder={`Command @${pin.handle}… (Walk to Golden Gate Bridge)`}
+                  maxLength={180}
+                  disabled={commandSending}
+                  className="flex-1 min-w-0 px-2 py-1 rounded bg-[#0C0E13] border border-white/[0.14] focus:border-cyan-400/70 focus:outline-none text-[10px] text-zinc-100 placeholder:text-zinc-500 font-sans"
+                />
+                <button
+                  type="submit"
+                  data-testid="aither-command-submit"
+                  disabled={commandSending || !commandInput.trim()}
+                  title={`Send command to @${pin.handle}`}
+                  className="shrink-0 inline-flex items-center justify-center px-2 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/50 text-cyan-100 text-[9.5px] font-bold uppercase tracking-wider disabled:opacity-40 cursor-pointer"
+                >
+                  <Send size={10} />
+                </button>
+              </form>
+              {commandFeedback && (
+                <div
+                  data-testid="aither-command-feedback"
+                  className={`text-[9px] truncate px-0.5 ${
+                    commandFeedback.isError ? 'text-rose-300' : 'text-amber-200/90'
+                  }`}
+                >
+                  {commandFeedback.text}
+                </div>
+              )}
+            </>
+          ) : (
             <div
-              data-testid="aither-command-feedback"
-              className={`text-[9px] truncate px-0.5 ${
-                commandFeedback.isError ? 'text-rose-300' : 'text-amber-200/90'
-              }`}
+              data-testid="aither-spectator-notice"
+              className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-[#0C0E13] border border-white/[0.08] text-[9px] text-zinc-400"
             >
-              {commandFeedback.text}
+              {exploreSession.authenticated ? (
+                <span className="truncate">
+                  Watching <strong className="text-zinc-200">@{pin.handle}</strong> (Owner-Controlled)
+                </span>
+              ) : (
+                <>
+                  <span className="truncate">Owner-controlled · Live Watch</span>
+                  <a
+                    href={exploreSession.loginUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="aither-spectator-login-link"
+                    className="shrink-0 text-cyan-300 hover:text-cyan-100 underline underline-offset-2"
+                  >
+                    Sign in via Aionyn / Aitherium
+                  </a>
+                </>
+              )}
             </div>
           )}
+
           {pin.command_history && pin.command_history.length > 0 && (
             <div
               data-testid="aither-command-history"
