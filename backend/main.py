@@ -417,6 +417,7 @@ if _MESH_ONLY:
     intel_feeds_router = APIRouter()
     analytics_router = APIRouter()
     agent_shell_router = APIRouter()
+    ground_truth_router = APIRouter()
 else:
     cctv_router = _load_optional_router("routers.cctv")
     radio_router = _load_optional_router("routers.radio")
@@ -433,6 +434,7 @@ else:
     intel_feeds_router = _load_optional_router("routers.intel_feeds")
     analytics_router = _load_optional_router("routers.analytics")
     agent_shell_router = _load_optional_router("routers.agent_shell")
+    ground_truth_router = _load_optional_router("routers.ground_truth")
 
 
 # ---------------------------------------------------------------------------
@@ -2715,6 +2717,9 @@ def _build_cors_origins():
         "http://127.0.0.1:3000",
         "http://localhost:8000",
         "http://127.0.0.1:8000",
+        "https://shadowbroker.aitherium.com",
+        "https://town.aitherium.com",
+        "https://app.aitherium.com",
     ]
     # Add this machine's LAN IPs (covers common home/office setups)
     try:
@@ -3882,6 +3887,7 @@ app.include_router(intel_feeds_router)
 app.include_router(analytics_router)
 app.include_router(agent_shell_router)
 app.include_router(aither_comms_router)
+app.include_router(ground_truth_router)
 
 from services.data_fetcher import update_all_data
 

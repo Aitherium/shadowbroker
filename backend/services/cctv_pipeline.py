@@ -289,6 +289,7 @@ def init_db():
     columns = {str(row[1]) for row in cursor.fetchall()}
     if "media_type" not in columns:
         cursor.execute("ALTER TABLE cameras ADD COLUMN media_type TEXT")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_cctv_lat_lon ON cameras(lat, lon)")
     conn.commit()
     conn.close()
 

@@ -17,6 +17,7 @@ import Map, {
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { computeNightPolygon } from '@/utils/solarTerminator';
 import {
+  applyMap3DTerrain,
   buildBasemapStyle,
   CARTO_ATTRIBUTION_HTML,
   OPENFREEMAP_ATTRIBUTION_HTML,
@@ -24,7 +25,7 @@ import {
 } from '@/components/map/styles/mapStyles';
 import { useBasemapConfig } from '@/hooks/useBasemapConfig';
 import maplibregl from 'maplibre-gl';
-import { AlertTriangle, Radio, Activity, Play, Satellite, ExternalLink, Info } from 'lucide-react';
+import { AlertTriangle, Radio, Activity, Play, Satellite, ExternalLink, Info, Crosshair, Compass, X } from 'lucide-react';
 import WikiImage from '@/components/WikiImage';
 import FishingDestinationRoute from '@/components/map/FishingDestinationRoute';
 import { useTheme } from '@/lib/ThemeContext';
@@ -204,7 +205,13 @@ import AitherGeoPinsLayer, {
   AitherGeoPinPopupBody,
   aitherGeoPinsInteractiveIds,
 } from '@/components/map/AitherGeoPinsLayer';
-import { AITHER_GEO_PIN_ENTITY_TYPE, type AitherGeoPin } from '@/lib/aitherGeoPins';
+import {
+  AITHER_GEO_PIN_ENTITY_TYPE,
+  DROPPABLE_TWINS,
+  districtColor,
+  dropTwinAtLocation,
+  type AitherGeoPin,
+} from '@/lib/aitherGeoPins';
 import { useCivicBoundaries } from '@/components/map/hooks/useCivicBoundaries';
 import CivicBoundaryLayers, { civicBoundaryInteractiveIds } from '@/components/map/CivicBoundaryLayers';
 import {
@@ -439,6 +446,12 @@ const MaplibreViewer = ({
   sarAoiDropMode,
   onSarAoiDropped,
   sarAoiListVersion,
+  terrain3D,
+  agentDropMode,
+  agentDropHandle,
+  onAgentDropHandleChange,
+  onAgentDropCancelled,
+  onAgentDropped,
 }: Omit<MaplibreViewerProps, 'data'>) => {
   const coreData = useDataKeys([
     'tracked_flights',
@@ -1131,14 +1144,25 @@ const MaplibreViewer = ({
 
   }, []);
 
+  const terrain3DRef = useRef(Boolean(terrain3D));
+  useEffect(() => {
+    terrain3DRef.current = Boolean(terrain3D);
+  }, [terrain3D]);
+
   // Load Images into the Map Style once loaded
   const onMapLoad = useCallback((e: { target: maplibregl.Map }) => {
     initializeMap(e.target);
+    if (terrain3DRef.current) {
+      applyMap3DTerrain(e.target, true);
+    }
     setMapReady(true);
   }, [initializeMap]);
 
   const onMapStyleData = useCallback((e: { target: maplibregl.Map }) => {
     initializeMap(e.target);
+    if (terrain3DRef.current) {
+      applyMap3DTerrain(e.target, true);
+    }
     setMapReady(true);
   }, [initializeMap]);
 
@@ -1146,9 +1170,31 @@ const MaplibreViewer = ({
     const map = mapRef.current?.getMap();
     if (map) {
       initializeMap(map);
+      if (terrain3DRef.current) {
+        applyMap3DTerrain(map, true);
+      }
       setMapReady(true);
     }
   }, [initializeMap, theme]);
+
+  // Real 3D Terrarium DEM terrain relief + OpenMapTiles extruded 3D buildings toggle
+  useEffect(() => {
+    if (!mapReady) return;
+    const map = mapRef.current?.getMap();
+    if (!map) return;
+    const enabled = Boolean(terrain3D);
+    applyMap3DTerrain(map, enabled);
+    try {
+      const curPitch = map.getPitch();
+      if (enabled && curPitch < 35) {
+        map.easeTo({ pitch: 55, duration: 750 });
+      } else if (!enabled && curPitch > 0) {
+        map.easeTo({ pitch: 0, duration: 500 });
+      }
+    } catch {
+      /* fail-soft on headless / test maps */
+    }
+  }, [terrain3D, mapReady]);
 
   // Build a set of tracked icao24s to exclude from other flight layers
   const trackedIcaoSet = useMemo(() => {
@@ -1273,13 +1319,122 @@ const MaplibreViewer = ({
   const twinTownShow = { venues: !!activeLayers.twin_town, news: !!activeLayers.twin_town_news };
   const aitherGeoPins = useAitherGeoPins(!!activeLayers.aither_twins_spaces);
   const aitherDeepLinkFocusedRef = useRef(false);
+  const [followedTwinHandle, setFollowedTwinHandle] = useState<string | null>(null);
+  const lastFollowedCoordRef = useRef<string | null>(null);
+  const [rightClickMenu, setRightClickMenu] = useState<{ lat: number; lng: number } | null>(null);
+  const [droppingTwin, setDroppingTwin] = useState(false);
+
+  // Cancel Drop Agent crosshair mode on Escape
+  useEffect(() => {
+    if (!agentDropMode) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        onAgentDropCancelled?.();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [agentDropMode, onAgentDropCancelled]);
+
+  // Camera-lock follow mode for moving exploring twins
+  useEffect(() => {
+    if (!followedTwinHandle) {
+      lastFollowedCoordRef.current = null;
+      return;
+    }
+    const target = aitherGeoPins.pins.find((p) => p.handle === followedTwinHandle);
+    if (!target || !mapRef.current) return;
+    const coordKey = `${target.lat.toFixed(5)},${target.lng.toFixed(5)}`;
+    if (coordKey === lastFollowedCoordRef.current) return;
+    lastFollowedCoordRef.current = coordKey;
+    const map = mapRef.current.getMap();
+    const curZoom = map?.getZoom() ?? mapZoom;
+    mapRef.current.easeTo({
+      center: [target.lng, target.lat],
+      zoom: Math.max(curZoom, 14),
+      pitch: Math.max(map?.getPitch() ?? 0, 55),
+      duration: 650,
+    });
+  }, [followedTwinHandle, aitherGeoPins.pins, mapZoom]);
+
+  const executeAgentDrop = useCallback(
+    async (handle: string, lat: number, lng: number) => {
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || droppingTwin) return;
+      setDroppingTwin(true);
+      setRightClickMenu(null);
+      try {
+        let city: string | undefined;
+        let elevation_m: number | null = null;
+        let slope_deg: number | null = null;
+
+        // Best-effort fast Ground-Truth enrichment (real elevation, slope, street/city)
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 2500);
+        try {
+          const gtRes = await fetch(
+            `${API_BASE}/api/ground-truth?lat=${encodeURIComponent(lat.toFixed(6))}&lng=${encodeURIComponent(lng.toFixed(6))}&cctv_limit=1`,
+            { signal: controller.signal, headers: { Accept: 'application/json' } },
+          );
+          if (gtRes.ok) {
+            const gt = (await gtRes.json()) as {
+              place?: { place_name?: string; city?: string; display_name?: string };
+              terrain?: { elevation_m?: number | null; slope_deg?: number | null };
+            };
+            city = gt.place?.place_name || gt.place?.city || undefined;
+            if (typeof gt.terrain?.elevation_m === 'number') elevation_m = gt.terrain.elevation_m;
+            if (typeof gt.terrain?.slope_deg === 'number') slope_deg = gt.terrain.slope_deg;
+          }
+        } catch {
+          /* proceed fail-soft if ground-truth is slow */
+        } finally {
+          window.clearTimeout(timer);
+        }
+
+        const result = await dropTwinAtLocation({
+          handle,
+          lat,
+          lng,
+          city,
+          elevation_m,
+          slope_deg,
+          returnOrigin: typeof window !== 'undefined' ? window.location.origin : undefined,
+        });
+
+        aitherGeoPins.applyLocalDrop(result.pin);
+        const map = mapRef.current?.getMap();
+        if (map) {
+          applyMap3DTerrain(map, true);
+        }
+        const curZoom = map?.getZoom() ?? mapZoom;
+        mapRef.current?.flyTo({
+          center: [result.pin.lng, result.pin.lat],
+          zoom: Math.max(curZoom, 14),
+          pitch: 55,
+          duration: 1200,
+        });
+        onEntityClick?.({
+          id: result.pin.id,
+          type: AITHER_GEO_PIN_ENTITY_TYPE,
+          name: result.pin.name,
+          extra: result.pin as unknown as Record<string, unknown>,
+        });
+        onAgentDropped?.(result.pin, result.townUrl);
+      } finally {
+        setDroppingTwin(false);
+      }
+    },
+    [droppingTwin, aitherGeoPins, mapZoom, onEntityClick, onAgentDropped],
+  );
+
   const handleSelectAitherGeoPin = useCallback(
     (pin: AitherGeoPin) => {
       const map = mapRef.current?.getMap();
       const curZoom = map?.getZoom() ?? mapZoom;
+      const shouldPitch3D = Boolean(pin.exploring || terrain3DRef.current);
       mapRef.current?.flyTo({
         center: [pin.lng, pin.lat],
-        zoom: Math.max(curZoom, 9),
+        zoom: Math.max(curZoom, pin.exploring ? 14 : 9),
+        pitch: shouldPitch3D ? Math.max(map?.getPitch() ?? 0, 55) : map?.getPitch() ?? 0,
         duration: 750,
       });
       onEntityClick?.({
@@ -2003,8 +2158,52 @@ const MaplibreViewer = ({
   return (
     <div
       className={`relative h-full w-full z-0 isolate ${selectedEntity && ['region_dossier', 'gdelt', 'liveuamap', 'news', 'telegram_osint', 'gt_risk'].includes(selectedEntity.type) ? 'map-focus-active' : ''}`}
-      style={pinPlacementMode || sarAoiDropMode ? { cursor: 'crosshair' } : undefined}
+      style={pinPlacementMode || sarAoiDropMode || agentDropMode ? { cursor: 'crosshair' } : undefined}
     >
+      {/* Floating Drop-Agent twin picker crosshair banner */}
+      {agentDropMode && (
+        <div
+          data-testid="agent-drop-banner"
+          className="absolute top-16 left-1/2 -translate-x-1/2 z-[260] flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded border border-cyan-500/50 bg-[#07080B]/95 backdrop-blur-md shadow-[0_8px_28px_rgba(0,0,0,0.8)] font-mono"
+        >
+          <span className="inline-flex items-center gap-1.5 text-[10px] font-bold tracking-[0.14em] uppercase text-cyan-300 pr-1">
+            <Crosshair className="w-3.5 h-3.5 animate-pulse" />
+            {droppingTwin ? 'DROPPING...' : 'CLICK ANYWHERE ON EARTH'}
+          </span>
+          <div className="flex items-center gap-1 flex-wrap">
+            {DROPPABLE_TWINS.map((twin) => {
+              const active = (agentDropHandle || 'aither') === twin.handle;
+              const accent = districtColor(twin.district);
+              return (
+                <button
+                  key={twin.handle}
+                  type="button"
+                  data-testid={`drop-picker-${twin.handle}`}
+                  onClick={() => onAgentDropHandleChange?.(twin.handle)}
+                  className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold tracking-wider transition-colors cursor-pointer"
+                  style={{
+                    backgroundColor: active ? `${accent}26` : 'rgba(255,255,255,0.04)',
+                    border: `1px solid ${active ? accent : 'rgba(255,255,255,0.12)'}`,
+                    color: active ? '#FFFFFF' : '#CBD5E1',
+                  }}
+                >
+                  @{twin.handle}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={() => onAgentDropCancelled?.()}
+            className="ml-1 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] uppercase tracking-wider text-zinc-400 hover:text-white border border-white/10 hover:border-white/25 cursor-pointer"
+            title="Cancel Drop Mode (Esc)"
+          >
+            <X className="w-3 h-3" />
+            ESC
+          </button>
+        </div>
+      )}
+
       {/* Resolve optional CARTO config before first paint. Without a CARTO key,
           buildBasemapStyle uses the keyless OpenFreeMap style instead. */}
       {basemapConfigLoaded && (
@@ -2036,7 +2235,7 @@ const MaplibreViewer = ({
         onMouseMove={handleMouseMove}
         onContextMenu={(evt) => {
           evt.preventDefault();
-          onRightClick?.({ lat: evt.lngLat.lat, lng: evt.lngLat.lng });
+          setRightClickMenu({ lat: evt.lngLat.lat, lng: evt.lngLat.lng });
         }}
         mapStyle={mapThemeStyle}
         mapLib={maplibregl}
@@ -2049,6 +2248,14 @@ const MaplibreViewer = ({
         }}
         interactiveLayerIds={activeInteractiveLayerIds}
         onClick={(e) => {
+          if (rightClickMenu) {
+            setRightClickMenu(null);
+          }
+          // Agent drop mode: teleport chosen digital twin to exact Earth lat/lng
+          if (agentDropMode) {
+            void executeAgentDrop(agentDropHandle || 'aither', e.lngLat.lat, e.lngLat.lng);
+            return;
+          }
           // Measurement mode: place waypoints instead of selecting entities
           if (measureMode && onMeasureClick) {
             onMeasureClick({ lat: e.lngLat.lat, lng: e.lngLat.lng });
@@ -4082,6 +4289,7 @@ const MaplibreViewer = ({
           selectedPinId={
             selectedEntity?.type === AITHER_GEO_PIN_ENTITY_TYPE ? selectedEntity.id : null
           }
+          followedHandle={followedTwinHandle}
           onSelectPin={handleSelectAitherGeoPin}
         />
 
@@ -5731,6 +5939,80 @@ const MaplibreViewer = ({
             );
           })()}
 
+        {/* Right-click context menu: Drop Agent Here + Inspect Region Dossier */}
+        {rightClickMenu && (
+          <Popup
+            longitude={rightClickMenu.lng}
+            latitude={rightClickMenu.lat}
+            closeButton={false}
+            closeOnClick={false}
+            onClose={() => setRightClickMenu(null)}
+            className="threat-popup"
+            maxWidth="280px"
+          >
+            <div
+              data-testid="map-context-menu"
+              className="font-mono text-[10px] w-[248px] bg-[#07080B]/95 border border-white/15 rounded p-2.5 text-zinc-100 shadow-2xl space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
+                <span className="text-[9.5px] font-bold tracking-[0.14em] uppercase text-cyan-300 flex items-center gap-1.5">
+                  <Crosshair className="w-3 h-3" />
+                  {rightClickMenu.lat.toFixed(4)}, {rightClickMenu.lng.toFixed(4)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRightClickMenu(null)}
+                  className="text-zinc-500 hover:text-zinc-100 cursor-pointer"
+                  aria-label="Close context menu"
+                >
+                  ✕
+                </button>
+              </div>
+              <div>
+                <div className="text-[8.5px] tracking-[0.16em] uppercase text-zinc-400 mb-1.5">
+                  Drop Agent Here (Real 3D Terrain)
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  {DROPPABLE_TWINS.map((twin) => {
+                    const accent = districtColor(twin.district);
+                    return (
+                      <button
+                        key={twin.handle}
+                        type="button"
+                        disabled={droppingTwin}
+                        data-testid={`ctx-drop-${twin.handle}`}
+                        onClick={() =>
+                          void executeAgentDrop(twin.handle, rightClickMenu.lat, rightClickMenu.lng)
+                        }
+                        className="flex items-center gap-1.5 px-2 py-1 rounded text-left text-[9.5px] font-semibold tracking-wider text-zinc-100 bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: accent }}
+                        />
+                        @{twin.handle}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="ctx-inspect-dossier"
+                onClick={() => {
+                  const coords = rightClickMenu;
+                  setRightClickMenu(null);
+                  onRightClick?.(coords);
+                }}
+                className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-200 text-[9.5px] font-bold tracking-[0.14em] uppercase transition-colors cursor-pointer"
+              >
+                <Compass className="w-3 h-3" />
+                Inspect Region Dossier
+              </button>
+            </div>
+          </Popup>
+        )}
+
         {/* AitherOS Constellation Digital Twins & Spaces native map popup */}
         {selectedEntity?.type === AITHER_GEO_PIN_ENTITY_TYPE &&
           (() => {
@@ -5740,7 +6022,10 @@ const MaplibreViewer = ({
             if (!livePin || !Number.isFinite(livePin.lat) || !Number.isFinite(livePin.lng)) {
               return null;
             }
-            const close = () => onEntityClick?.(null);
+            const close = () => {
+              if (followedTwinHandle === livePin.handle) setFollowedTwinHandle(null);
+              onEntityClick?.(null);
+            };
             return (
               <Popup
                 longitude={livePin.lng}
@@ -5754,6 +6039,10 @@ const MaplibreViewer = ({
                 <AitherGeoPinPopupBody
                   pin={livePin}
                   streamStatus={aitherGeoPins.streamStatus}
+                  following={followedTwinHandle === livePin.handle}
+                  onToggleFollow={(handle) =>
+                    setFollowedTwinHandle((prev) => (prev === handle ? null : handle))
+                  }
                   onClose={close}
                 />
               </Popup>
@@ -6881,6 +7170,9 @@ const MaplibreViewer = ({
               lat={selectedEntity.extra.lat}
               lng={selectedEntity.extra.lng}
               onClose={() => onEntityClick(null)}
+              onDropAgentHere={(coords) =>
+                void executeAgentDrop(agentDropHandle || 'aither', coords.lat, coords.lng)
+              }
             />
           )}
 

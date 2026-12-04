@@ -22,6 +22,7 @@ export interface RegionDossierPanelProps {
   lat: number;
   lng: number;
   onClose: () => void;
+  onDropAgentHere?: (coords: { lat: number; lng: number }) => void;
 }
 
 const NAV_BTN: React.CSSProperties = {
@@ -57,7 +58,13 @@ const ACTION_BTN: React.CSSProperties = {
   fontWeight: 'bold',
 };
 
-export function RegionDossierPanel({ sentinel2: s2, lat, lng, onClose }: RegionDossierPanelProps) {
+export function RegionDossierPanel({
+  sentinel2: s2,
+  lat,
+  lng,
+  onClose,
+  onDropAgentHere,
+}: RegionDossierPanelProps) {
   const scenes = s2.scenes?.length ? s2.scenes : [s2];
   const [idx, setIdx] = useState(0);
   const scene = scenes[idx] || s2;
@@ -147,6 +154,30 @@ export function RegionDossierPanel({ sentinel2: s2, lat, lng, onClose }: RegionD
             >
               {lat.toFixed(4)}, {lng.toFixed(4)}
             </span>
+            {onDropAgentHere && (
+              <button
+                type="button"
+                data-testid="dossier-drop-agent-btn"
+                onClick={() => {
+                  onClose();
+                  onDropAgentHere({ lat, lng });
+                }}
+                style={{
+                  background: 'rgba(6,182,212,0.22)',
+                  border: '1px solid rgba(34,211,238,0.65)',
+                  borderRadius: 6,
+                  color: '#67e8f9',
+                  fontSize: 11,
+                  fontFamily: 'monospace',
+                  padding: '4px 10px',
+                  cursor: 'pointer',
+                  letterSpacing: '0.1em',
+                  fontWeight: 'bold',
+                }}
+              >
+                ✦ DROP AGENT HERE
+              </button>
+            )}
             <button
               onClick={onClose}
               style={{

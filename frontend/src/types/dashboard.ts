@@ -1463,4 +1463,12 @@ export interface MaplibreViewerProps {
   onSarAoiDropped?: (coords: { lat: number; lng: number }) => void;
   /** Incremented when the AOI list is modified — triggers immediate re-fetch. */
   sarAoiListVersion?: number;
+  /** Enable AWS Terrarium 3D terrain relief + extruded OpenMapTiles buildings. */
+  terrain3D?: boolean;
+  /** Crosshair mode to drop an Aither Twin onto any (lat, lng) on Earth. */
+  agentDropMode?: boolean;
+  agentDropHandle?: string;
+  onAgentDropHandleChange?: (handle: string) => void;
+  onAgentDropCancelled?: () => void;
+  onAgentDropped?: (pin: import('@/lib/aitherGeoPins').AitherGeoPin, townUrl: string) => void;
 }

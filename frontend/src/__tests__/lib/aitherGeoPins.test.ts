@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  AITHER_EXPLORE_DROP_URL,
   AITHER_GEO_PIN_ENTITY_TYPE,
   applyTwinPresenceUpdate,
   applyWorldPulseUpdate,
@@ -7,10 +8,21 @@ import {
   buildRelayUrl,
   buildShadowBrokerReturnUrl,
   buildSpaceUrl,
+  dropTwinAtLocation,
   pinsToGeoJSON,
+  pinsToTrailsGeoJSON,
   sanitizeAitherGeoPinsPayload,
 } from '@/lib/aitherGeoPins';
+import {
+  applyMap3DTerrain,
+  BUILDINGS_3D_LAYER_ID,
+  TERRARIUM_DEM_SOURCE_ID,
+} from '@/components/map/styles/mapStyles';
 import { parseDeepLink } from '@/lib/universeDeepLink';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe('aitherGeoPins sanitization & URL builders', () => {
   it('sanitizes valid pins, drops invalid coords, and strips HTML', () => {
@@ -78,9 +90,12 @@ describe('aitherGeoPins sanitization & URL builders', () => {
     expect(parsedReturn).toEqual({
       lat: 35.676,
       lng: 139.65,
-      zoom: 9,
+      zoom: 14,
       world: 'lyra',
     });
+
+    const exploreUrl = new URL(buildDarkMatterWorldUrl(pin, { explore: true }));
+    expect(exploreUrl.searchParams.get('explore')).toBe('1');
 
     expect(buildShadowBrokerReturnUrl(pin)).toBe(ret);
     expect(buildSpaceUrl({ handle: 'lyra', space_url: '/spaces/view/?h=lyra' })).toBe(
@@ -136,5 +151,142 @@ describe('aitherGeoPins sanitization & URL builders', () => {
     expect(fc.features[0].geometry.coordinates).toEqual([-122.419, 37.775]);
     expect(fc.features[0].properties?.type).toBe(AITHER_GEO_PIN_ENTITY_TYPE);
     expect(fc.features[0].properties?.district_alert).toBe('elevated');
+  });
+
+  it('tracks live moving coords, heading, elevation, slope, and walk-trail LineStrings from SSE', () => {
+    const { pins } = sanitizeAitherGeoPinsPayload({
+      pins: [
+        {
+          id: 'twin:aither',
+          handle: 'aither',
+          name: 'Aither',
+          kind: 'twin',
+          district: 'civic',
+          lat: 37.7544,
+          lng: -122.4477,
+          city: 'Twin Peaks',
+          mood: 'curious',
+          stage: 'live',
+          form: 'luminary',
+          status_line: 'Dropped at Twin Peaks',
+        },
+      ],
+    });
+
+    const moved = applyTwinPresenceUpdate(pins, {
+      twins: [
+        {
+          handle: 'aither',
+          lat: 37.7551,
+          lng: -122.4471,
+          elevation_m: 248.7,
+          slope_deg: 27.6,
+          heading: 42,
+          speed: 1.4,
+          action: 'walking',
+          thought: 'Climbing toward Twin Peaks ridge',
+        },
+      ],
+    });
+    expect(moved[0].lat).toBeCloseTo(37.7551, 4);
+    expect(moved[0].lng).toBeCloseTo(-122.4471, 4);
+    expect(moved[0].elevation_m).toBeCloseTo(248.7, 1);
+    expect(moved[0].slope_deg).toBeCloseTo(27.6, 1);
+    expect(moved[0].heading).toBe(42);
+    expect(moved[0].exploring).toBe(true);
+    expect(moved[0].trail?.length).toBe(2);
+
+    const trails = pinsToTrailsGeoJSON(moved);
+    expect(trails.features).toHaveLength(1);
+    expect(trails.features[0].geometry.type).toBe('LineString');
+    expect(trails.features[0].geometry.coordinates).toEqual([
+      [-122.4477, 37.7544],
+      [-122.4471, 37.7551],
+    ]);
+  });
+
+  it('posts to /api/town/explore/drop and returns canonical town.aitherium.com explore URL', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          twin: {
+            id: 'twin:demiurge',
+            handle: 'demiurge',
+            name: 'Demiurge',
+            kind: 'twin',
+            district: 'forge',
+            lat: 37.7544,
+            lng: -122.4477,
+            city: 'Twin Peaks',
+            mood: 'focused',
+            stage: 'live',
+            form: 'architect',
+            status_line: 'Dropped at Twin Peaks — exploring real terrain',
+            trail: [[-122.4477, 37.7544]],
+          },
+          town_url:
+            'https://town.aitherium.com/?twin=demiurge&lat=37.7544&lng=-122.4477&explore=1',
+        }),
+        { status: 200 },
+      ),
+    );
+
+    const result = await dropTwinAtLocation({
+      handle: 'demiurge',
+      lat: 37.7544,
+      lng: -122.4477,
+      city: 'Twin Peaks',
+      elevation_m: 248.7,
+      slope_deg: 27.6,
+      returnOrigin: 'https://shadowbroker.aitherium.com',
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      AITHER_EXPLORE_DROP_URL,
+      expect.objectContaining({ method: 'POST' }),
+    );
+    expect(result.persisted).toBe(true);
+    expect(result.pin.handle).toBe('demiurge');
+    expect(result.pin.elevation_m).toBeCloseTo(248.7, 1);
+    expect(result.townUrl).toContain('https://town.aitherium.com/?');
+    expect(result.townUrl).toContain('twin=demiurge');
+    expect(result.townUrl).toContain('explore=1');
+    expect(result.townUrl).not.toContain('live.agentvs.ai');
+  });
+
+  it('applyMap3DTerrain idempotently toggles AWS Terrarium DEM and OpenMapTiles 3D buildings', () => {
+    const sources = new Map<string, unknown>([['openmaptiles', {}]]);
+    const layers = new Map<string, { visibility: string }>();
+    let terrainCfg: unknown = null;
+
+    const fakeMap = {
+      isStyleLoaded: () => true,
+      getSource: (id: string) => sources.get(id),
+      addSource: (id: string, spec: unknown) => {
+        sources.set(id, spec);
+      },
+      getLayer: (id: string) => layers.get(id),
+      addLayer: (spec: { id: string }) => {
+        layers.set(spec.id, { visibility: 'visible' });
+      },
+      setLayoutProperty: (id: string, prop: string, val: string) => {
+        if (prop === 'visibility' && layers.has(id)) {
+          layers.set(id, { visibility: val });
+        }
+      },
+      setTerrain: (cfg: unknown) => {
+        terrainCfg = cfg;
+      },
+    };
+
+    expect(applyMap3DTerrain(fakeMap as never, true)).toBe(true);
+    expect(sources.has(TERRARIUM_DEM_SOURCE_ID)).toBe(true);
+    expect(terrainCfg).toEqual({ source: TERRARIUM_DEM_SOURCE_ID, exaggeration: 1.25 });
+    expect(layers.get(BUILDINGS_3D_LAYER_ID)?.visibility).toBe('visible');
+
+    expect(applyMap3DTerrain(fakeMap as never, false)).toBe(true);
+    expect(terrainCfg).toBeNull();
+    expect(layers.get(BUILDINGS_3D_LAYER_ID)?.visibility).toBe('none');
   });
 });

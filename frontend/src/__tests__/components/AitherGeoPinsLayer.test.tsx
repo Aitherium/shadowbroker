@@ -27,6 +27,8 @@ describe('AitherGeoPinPopupBody', () => {
           stage: 'awakened',
           form: 'luminary',
           status_line: 'Live sovereign mesh sync',
+          elevation_m: 248.7,
+          slope_deg: 27.6,
           space_url: '/spaces/view/?h=aither',
           relay_channel: '#space-aither',
           darkmatter_url: 'https://town.aitherium.com/?twin=aither',
@@ -35,10 +37,13 @@ describe('AitherGeoPinPopupBody', () => {
     });
 
     const onEnter = vi.fn();
+    const onToggleFollow = vi.fn();
     render(
       <AitherGeoPinPopupBody
         pin={pins[0]}
         streamStatus="live"
+        following={false}
+        onToggleFollow={onToggleFollow}
         onEnterDarkMatter={onEnter}
       />,
     );
@@ -48,13 +53,19 @@ describe('AitherGeoPinPopupBody', () => {
     expect(popup.textContent).toContain('@aither');
     expect(popup.textContent).toContain('San Francisco, US');
     expect(popup.textContent).toContain('Live sovereign mesh sync');
+    expect(popup.textContent).toContain('249m');
+    expect(popup.textContent).toContain('27.6°');
 
     const dmBtn = screen.getByTestId('enter-darkmatter-btn') as HTMLAnchorElement;
     expect(dmBtn.href).toMatch(/^https:\/\/town\.aitherium\.com\/\?/);
     expect(dmBtn.href).toContain('twin=aither');
     expect(dmBtn.href).toContain('lat=37.775');
     expect(dmBtn.href).toContain('lng=-122.419');
+    expect(dmBtn.href).toContain('explore=1');
     expect(dmBtn.href).not.toContain('live.agentvs.ai');
+
+    fireEvent.click(screen.getByTestId('follow-twin-btn'));
+    expect(onToggleFollow).toHaveBeenCalledWith('aither');
 
     const spaceLink = screen.getByTestId('open-space-link') as HTMLAnchorElement;
     expect(spaceLink.href).toBe('https://app.aitherium.com/spaces/view/?h=aither');

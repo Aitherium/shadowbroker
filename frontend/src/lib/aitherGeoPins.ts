@@ -2,8 +2,9 @@
  * Aither Twins & Spaces native geospatial layer for ShadowBroker's MapLibre canvas.
  *
  * Consumes:
- *   - GET https://api.aitherium.com/api/town/geo-pins   (CP002-safe public city/hub anchors)
- *   - SSE https://api.aitherium.com/api/town/stream     (live twin.presence + world_pulse)
+ *   - GET  https://api.aitherium.com/api/town/geo-pins       (CP002-safe public city/hub anchors + live dropped poses)
+ *   - SSE  https://api.aitherium.com/api/town/stream         (live twin.presence moving lat/lng/heading/trail + world_pulse)
+ *   - POST https://api.aitherium.com/api/town/explore/drop   (drop any allowlisted twin anywhere on Earth)
  *
  * Every string is sanitized before hitting MapLibre labels or React DOM, every URL is
  * restricted to http(s), and DarkMatter 3D World deep links always target the real
@@ -16,16 +17,37 @@ export const AITHER_GEO_PINS_URL =
 export const AITHER_TOWN_STREAM_URL =
   process.env.NEXT_PUBLIC_AITHER_TOWN_STREAM_URL || 'https://api.aitherium.com/api/town/stream';
 
+export const AITHER_EXPLORE_DROP_URL =
+  process.env.NEXT_PUBLIC_AITHER_EXPLORE_DROP_URL || 'https://api.aitherium.com/api/town/explore/drop';
+
 export const AITHER_DARKMATTER_TOWN_BASE =
   process.env.NEXT_PUBLIC_DARKMATTER_TOWN_URL || 'https://town.aitherium.com/';
 
 export const AITHER_APP_ORIGIN = 'https://app.aitherium.com';
 export const AITHER_SHADOWBROKER_ORIGIN = 'https://shadowbroker.aitherium.com';
 export const AITHER_GEO_PIN_ENTITY_TYPE = 'aither_geo_pin' as const;
+export const AITHER_TWIN_DROPPED_EVENT = 'sb:aither-twin-dropped';
 
 export type AitherPinKind = 'twin' | 'space';
 export type AitherDistrictId = 'civic' | 'cyber' | 'airspace' | 'maritime' | 'commons';
 export type AitherAlertLevel = 'nominal' | 'advisory' | 'elevated' | 'critical';
+
+export interface DroppableTwinSpec {
+  handle: string;
+  name: string;
+  district: AitherDistrictId;
+  form: string;
+}
+
+export const DROPPABLE_TWINS: readonly DroppableTwinSpec[] = [
+  { handle: 'aither', name: 'Aither', district: 'civic', form: 'luminary' },
+  { handle: 'demiurge', name: 'Demiurge', district: 'cyber', form: 'architect' },
+  { handle: 'lyra', name: 'Lyra', district: 'airspace', form: 'star-owl' },
+  { handle: 'atlas', name: 'Atlas', district: 'maritime', form: 'sentinel' },
+  { handle: 'hera', name: 'Hera', district: 'civic', form: 'herald' },
+  { handle: 'vera', name: 'Vera', district: 'cyber', form: 'verifier' },
+  { handle: 'david', name: 'David', district: 'commons', form: 'explorer' },
+] as const;
 
 export interface AitherGeoPin {
   id: string;
@@ -44,6 +66,14 @@ export interface AitherGeoPin {
   relay_channel: string;
   darkmatter_url: string;
   district_alert: AitherAlertLevel;
+  elevation_m?: number | null;
+  slope_deg?: number | null;
+  heading?: number | null;
+  speed?: number | null;
+  action?: string;
+  thought?: string;
+  trail?: [number, number][];
+  exploring?: boolean;
 }
 
 export interface AitherGeoPinsPayload {
@@ -66,6 +96,7 @@ const MOOD_COLORS: Record<string, string> = {
   curious: '#38bdf8',
   focused: '#22d3ee',
   active: '#22d3ee',
+  exploring: '#22d3ee',
   excited: '#f59e0b',
   energized: '#f59e0b',
   joyful: '#facc15',
@@ -78,6 +109,7 @@ const MOOD_COLORS: Record<string, string> = {
 
 const ALERT_LEVELS = new Set<AitherAlertLevel>(['nominal', 'advisory', 'elevated', 'critical']);
 const HANDLE_RE = /^[a-zA-Z0-9._-]{1,48}$/;
+const MAX_TRAIL_POINTS = 60;
 
 export function districtColor(district: string): string {
   return DISTRICT_COLORS[district.toLowerCase()] || '#22d3ee';
@@ -109,9 +141,47 @@ function finiteCoord(v: unknown, min: number, max: number): number | null {
   return n;
 }
 
+function finiteNumOrNull(v: unknown, min?: number, max?: number): number | null {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  if (!Number.isFinite(n)) return null;
+  if (min !== undefined && n < min) return null;
+  if (max !== undefined && n > max) return null;
+  return n;
+}
+
 function normalizeAlertLevel(v: unknown): AitherAlertLevel {
   const s = typeof v === 'string' ? v.trim().toLowerCase() : '';
   return ALERT_LEVELS.has(s as AitherAlertLevel) ? (s as AitherAlertLevel) : 'nominal';
+}
+
+/** Validate bounded `[lng, lat][]` walk-trail breadcrumb coordinates. */
+export function sanitizeTrail(raw: unknown): [number, number][] {
+  if (!Array.isArray(raw)) return [];
+  const out: [number, number][] = [];
+  for (const pt of raw) {
+    if (!Array.isArray(pt) || pt.length < 2) continue;
+    const lng = finiteCoord(pt[0], -180, 180);
+    const lat = finiteCoord(pt[1], -90, 90);
+    if (lng === null || lat === null) continue;
+    out.push([lng, lat]);
+  }
+  return out.length > MAX_TRAIL_POINTS ? out.slice(-MAX_TRAIL_POINTS) : out;
+}
+
+function appendTrailPoint(
+  prev: [number, number][] | undefined,
+  lng: number,
+  lat: number,
+): [number, number][] {
+  const list = prev ? [...prev] : [];
+  const last = list[list.length - 1];
+  if (last) {
+    const dLng = Math.abs(last[0] - lng);
+    const dLat = Math.abs(last[1] - lat);
+    if (dLng < 0.00001 && dLat < 0.00001) return list;
+  }
+  list.push([lng, lat]);
+  return list.length > MAX_TRAIL_POINTS ? list.slice(-MAX_TRAIL_POINTS) : list;
 }
 
 /**
@@ -133,9 +203,9 @@ export function buildShadowBrokerReturnUrl(
     }
   }
   const params = new URLSearchParams({
-    lat: String(Number(pin.lat.toFixed(4))),
-    lng: String(Number(pin.lng.toFixed(4))),
-    zoom: '9',
+    lat: String(Number(pin.lat.toFixed(5))),
+    lng: String(Number(pin.lng.toFixed(5))),
+    zoom: '14',
     world: pin.handle,
   });
   return `${base}/?${params.toString()}`;
@@ -148,7 +218,7 @@ export function buildShadowBrokerReturnUrl(
  */
 export function buildDarkMatterWorldUrl(
   pin: Pick<AitherGeoPin, 'handle' | 'lat' | 'lng' | 'city' | 'district' | 'darkmatter_url'>,
-  options?: { returnOrigin?: string; baseUrl?: string },
+  options?: { returnOrigin?: string; baseUrl?: string; explore?: boolean },
 ): string {
   let base = options?.baseUrl || AITHER_DARKMATTER_TOWN_BASE;
 
@@ -179,10 +249,11 @@ export function buildDarkMatterWorldUrl(
   }
 
   url.searchParams.set('twin', pin.handle);
-  url.searchParams.set('lat', String(Number(pin.lat.toFixed(4))));
-  url.searchParams.set('lng', String(Number(pin.lng.toFixed(4))));
+  url.searchParams.set('lat', String(Number(pin.lat.toFixed(5))));
+  url.searchParams.set('lng', String(Number(pin.lng.toFixed(5))));
   if (pin.city) url.searchParams.set('city', pin.city);
   if (pin.district) url.searchParams.set('district', pin.district);
+  if (options?.explore) url.searchParams.set('explore', '1');
   url.searchParams.set('return', buildShadowBrokerReturnUrl(pin, options?.returnOrigin));
   return url.toString();
 }
@@ -211,6 +282,71 @@ export function buildRelayUrl(pin: Pick<AitherGeoPin, 'handle' | 'relay_channel'
   return `${AITHER_APP_ORIGIN}/relay?channel=${encodeURIComponent(normalized)}`;
 }
 
+/** Build a sanitized AitherGeoPin from an arbitrary object (geo-pins, drop response, or SSE twin). */
+export function sanitizeAitherGeoPinRecord(raw: unknown): AitherGeoPin | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const lat = finiteCoord(r.lat, -90, 90);
+  const lng = finiteCoord(r.lng, -180, 180);
+  if (lat === null || lng === null) return null;
+
+  const handle = sanitizeHandle(r.handle || r.id);
+  if (!handle) return null;
+
+  const kind: AitherPinKind = r.kind === 'space' ? 'space' : 'twin';
+  const id = sanitizeAitherText(r.id, 80) || `${kind}:${handle}`;
+  const spec = DROPPABLE_TWINS.find((d) => d.handle === handle);
+  const name = sanitizeAitherText(r.name, 64) || spec?.name || handle;
+  const district = sanitizeAitherText(r.district, 32).toLowerCase() || spec?.district || 'civic';
+  const city = sanitizeAitherText(r.city, 80);
+  const mood = sanitizeAitherText(r.mood, 32).toLowerCase() || (kind === 'space' ? 'active' : 'content');
+  const stage = sanitizeAitherText(r.stage, 32).toLowerCase() || 'live';
+  const form = sanitizeAitherText(r.form, 48).toLowerCase() || spec?.form || (kind === 'space' ? 'hub' : 'twin');
+  const statusLine = sanitizeAitherText(r.status_line, 180);
+  const rawSpaceUrl = typeof r.space_url === 'string' ? r.space_url.trim() : '';
+  const relayChannel = sanitizeAitherText(r.relay_channel, 64) || `#space-${handle}`;
+  const rawDarkmatter = typeof r.darkmatter_url === 'string' ? r.darkmatter_url.trim() : '';
+
+  const elevationM = finiteNumOrNull(r.elevation_m, -500, 10000);
+  const slopeDeg = finiteNumOrNull(r.slope_deg, 0, 90);
+  const rawHeading = finiteNumOrNull(r.heading);
+  const heading = rawHeading !== null ? ((rawHeading % 360) + 360) % 360 : null;
+  const speed = finiteNumOrNull(r.speed, 0, 120);
+  const action = sanitizeAitherText(r.action, 48).toLowerCase();
+  const thought = sanitizeAitherText(r.thought, 180);
+  const trail = sanitizeTrail(r.trail);
+  const exploring = Boolean(r.exploring || action === 'walking' || action === 'exploring' || trail.length > 1);
+
+  const pin: AitherGeoPin = {
+    id,
+    handle,
+    name,
+    kind,
+    district,
+    lat,
+    lng,
+    city,
+    mood,
+    stage,
+    form,
+    status_line: statusLine,
+    space_url: rawSpaceUrl || `/spaces/view/?h=${encodeURIComponent(handle)}`,
+    relay_channel: relayChannel,
+    darkmatter_url: '',
+    district_alert: normalizeAlertLevel(r.district_alert),
+    elevation_m: elevationM,
+    slope_deg: slopeDeg,
+    heading,
+    speed,
+    action,
+    thought,
+    trail: trail.length ? trail : undefined,
+    exploring,
+  };
+  pin.darkmatter_url = buildDarkMatterWorldUrl({ ...pin, darkmatter_url: rawDarkmatter }, { explore: exploring });
+  return pin;
+}
+
 /** Validate and sanitize `GET /api/town/geo-pins` response payload. */
 export function sanitizeAitherGeoPinsPayload(raw: unknown): AitherGeoPinsPayload {
   if (!raw || typeof raw !== 'object') return { pins: [], updatedAt: null };
@@ -220,50 +356,9 @@ export function sanitizeAitherGeoPinsPayload(raw: unknown): AitherGeoPinsPayload
   const pins: AitherGeoPin[] = [];
 
   for (const entry of rawPins) {
-    if (!entry || typeof entry !== 'object') continue;
-    const r = entry as Record<string, unknown>;
-    const lat = finiteCoord(r.lat, -90, 90);
-    const lng = finiteCoord(r.lng, -180, 180);
-    if (lat === null || lng === null) continue;
-
-    const handle = sanitizeHandle(r.handle || r.id);
-    if (!handle) continue;
-
-    const kind: AitherPinKind = r.kind === 'space' ? 'space' : 'twin';
-    const id = sanitizeAitherText(r.id, 80) || `${kind}:${handle}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
-
-    const name = sanitizeAitherText(r.name, 64) || handle;
-    const district = sanitizeAitherText(r.district, 32).toLowerCase() || 'civic';
-    const city = sanitizeAitherText(r.city, 80);
-    const mood = sanitizeAitherText(r.mood, 32).toLowerCase() || (kind === 'space' ? 'active' : 'content');
-    const stage = sanitizeAitherText(r.stage, 32).toLowerCase() || 'live';
-    const form = sanitizeAitherText(r.form, 48).toLowerCase() || (kind === 'space' ? 'hub' : 'twin');
-    const statusLine = sanitizeAitherText(r.status_line, 180);
-    const rawSpaceUrl = typeof r.space_url === 'string' ? r.space_url.trim() : '';
-    const relayChannel = sanitizeAitherText(r.relay_channel, 64) || `#space-${handle}`;
-    const rawDarkmatter = typeof r.darkmatter_url === 'string' ? r.darkmatter_url.trim() : '';
-
-    const pin: AitherGeoPin = {
-      id,
-      handle,
-      name,
-      kind,
-      district,
-      lat,
-      lng,
-      city,
-      mood,
-      stage,
-      form,
-      status_line: statusLine,
-      space_url: rawSpaceUrl || `/spaces/view/?h=${encodeURIComponent(handle)}`,
-      relay_channel: relayChannel,
-      darkmatter_url: '',
-      district_alert: normalizeAlertLevel(r.district_alert),
-    };
-    pin.darkmatter_url = buildDarkMatterWorldUrl({ ...pin, darkmatter_url: rawDarkmatter });
+    const pin = sanitizeAitherGeoPinRecord(entry);
+    if (!pin || seen.has(pin.id)) continue;
+    seen.add(pin.id);
     pins.push(pin);
   }
 
@@ -271,11 +366,19 @@ export function sanitizeAitherGeoPinsPayload(raw: unknown): AitherGeoPinsPayload
   return { pins, updatedAt };
 }
 
-/** Merge live `twin.presence` SSE updates into existing pins by handle. */
+/** Merge live `twin.presence` / `twin.explore.*` SSE updates (including moving lat/lng/heading/elevation/trail) into pins. */
 export function applyTwinPresenceUpdate(pins: AitherGeoPin[], rawEvent: unknown): AitherGeoPin[] {
-  if (!pins.length || !rawEvent || typeof rawEvent !== 'object') return pins;
+  if (!rawEvent || typeof rawEvent !== 'object') return pins;
   const obj = rawEvent as Record<string, unknown>;
-  const twins = Array.isArray(obj.twins) ? obj.twins : [];
+  const twins: unknown[] = Array.isArray(obj.twins)
+    ? obj.twins
+    : obj.twin && typeof obj.twin === 'object'
+      ? [obj.twin]
+      : obj.pin && typeof obj.pin === 'object'
+        ? [obj.pin]
+        : typeof obj.handle === 'string'
+          ? [obj]
+          : [];
   if (!twins.length) return pins;
 
   const byHandle = new Map<string, Record<string, unknown>>();
@@ -288,37 +391,132 @@ export function applyTwinPresenceUpdate(pins: AitherGeoPin[], rawEvent: unknown)
   if (!byHandle.size) return pins;
 
   let changed = false;
+  const seenHandles = new Set<string>();
   const next = pins.map((pin) => {
+    seenHandles.add(pin.handle);
     const patch = byHandle.get(pin.handle);
     if (!patch) return pin;
+
+    const patchLat = finiteCoord(patch.lat, -90, 90);
+    const patchLng = finiteCoord(patch.lng, -180, 180);
+    const lat = patchLat !== null ? patchLat : pin.lat;
+    const lng = patchLng !== null ? patchLng : pin.lng;
+    const moved = Math.abs(lat - pin.lat) > 0.00001 || Math.abs(lng - pin.lng) > 0.00001;
+
     const mood = sanitizeAitherText(patch.mood, 32).toLowerCase() || pin.mood;
     const stage = sanitizeAitherText(patch.stage, 32).toLowerCase() || pin.stage;
     const form = sanitizeAitherText(patch.form, 48).toLowerCase() || pin.form;
     const district = sanitizeAitherText(patch.district, 32).toLowerCase() || pin.district;
+    const city = sanitizeAitherText(patch.city, 80) || pin.city;
     const statusLine = sanitizeAitherText(patch.status_line, 180) || pin.status_line;
+
+    const elevPatch = finiteNumOrNull(patch.elevation_m, -500, 10000);
+    const elevation_m = elevPatch !== null ? elevPatch : pin.elevation_m ?? null;
+
+    const slopePatch = finiteNumOrNull(patch.slope_deg, 0, 90);
+    const slope_deg = slopePatch !== null ? slopePatch : pin.slope_deg ?? null;
+
+    const rawHeading = finiteNumOrNull(patch.heading);
+    const heading =
+      rawHeading !== null ? ((rawHeading % 360) + 360) % 360 : pin.heading ?? null;
+
+    const speedPatch = finiteNumOrNull(patch.speed, 0, 120);
+    const speed = speedPatch !== null ? speedPatch : pin.speed ?? null;
+
+    const action = sanitizeAitherText(patch.action, 48).toLowerCase() || pin.action || '';
+    const thought = sanitizeAitherText(patch.thought, 180) || pin.thought || '';
+
+    const rawTrail = sanitizeTrail(patch.trail);
+    let trail = pin.trail;
+    if (rawTrail.length > 0) {
+      trail = rawTrail;
+    } else if (moved) {
+      trail = appendTrailPoint(pin.trail ?? [[pin.lng, pin.lat]], lng, lat);
+    }
+
+    const exploring =
+      patch.exploring !== undefined
+        ? Boolean(patch.exploring)
+        : Boolean(pin.exploring || moved || (trail && trail.length > 1) || action === 'walking' || action === 'exploring');
+
+    const trailChanged =
+      (trail?.length ?? 0) !== (pin.trail?.length ?? 0) ||
+      (trail &&
+        pin.trail &&
+        trail.length > 0 &&
+        (trail[trail.length - 1][0] !== pin.trail[pin.trail.length - 1]?.[0] ||
+          trail[trail.length - 1][1] !== pin.trail[pin.trail.length - 1]?.[1]));
+
     if (
+      !moved &&
+      !trailChanged &&
       mood === pin.mood &&
       stage === pin.stage &&
       form === pin.form &&
       district === pin.district &&
-      statusLine === pin.status_line
+      city === pin.city &&
+      statusLine === pin.status_line &&
+      elevation_m === (pin.elevation_m ?? null) &&
+      slope_deg === (pin.slope_deg ?? null) &&
+      heading === (pin.heading ?? null) &&
+      speed === (pin.speed ?? null) &&
+      action === (pin.action || '') &&
+      thought === (pin.thought || '') &&
+      exploring === Boolean(pin.exploring)
     ) {
       return pin;
     }
+
     changed = true;
     const updated: AitherGeoPin = {
       ...pin,
+      lat,
+      lng,
+      city,
       mood,
       stage,
       form,
       district,
       status_line: statusLine,
+      elevation_m,
+      slope_deg,
+      heading,
+      speed,
+      action,
+      thought,
+      trail,
+      exploring,
     };
-    updated.darkmatter_url = buildDarkMatterWorldUrl(updated);
+    updated.darkmatter_url = buildDarkMatterWorldUrl(updated, { explore: exploring });
     return updated;
   });
 
+  // Spawn any ad-hoc dropped twin emitted on SSE that is not yet in the local pin list
+  for (const [handle, rec] of byHandle.entries()) {
+    if (seenHandles.has(handle)) continue;
+    const spawned = sanitizeAitherGeoPinRecord(rec);
+    if (spawned) {
+      next.push(spawned);
+      changed = true;
+    }
+  }
+
   return changed ? next : pins;
+}
+
+/** Optimistically apply a freshly dropped twin onto the local pin array. */
+export function applyDroppedPinOptimistic(pins: AitherGeoPin[], dropped: AitherGeoPin): AitherGeoPin[] {
+  const idx = pins.findIndex((p) => p.handle === dropped.handle);
+  if (idx === -1) return [...pins, dropped];
+  const next = [...pins];
+  next[idx] = {
+    ...pins[idx],
+    ...dropped,
+    id: pins[idx].id,
+    trail: dropped.trail && dropped.trail.length ? dropped.trail : [[dropped.lng, dropped.lat]],
+    exploring: true,
+  };
+  return next;
 }
 
 /** Merge live `world_pulse` SSE district alert levels into pins. */
@@ -377,11 +575,172 @@ export function pinsToGeoJSON(pins: AitherGeoPin[]): GeoJSON.FeatureCollection<G
         relay_channel: pin.relay_channel,
         darkmatter_url: pin.darkmatter_url,
         district_alert: pin.district_alert,
+        elevation_m: pin.elevation_m ?? null,
+        slope_deg: pin.slope_deg ?? null,
+        heading: pin.heading ?? null,
+        speed: pin.speed ?? null,
+        action: pin.action ?? '',
         lat: pin.lat,
         lng: pin.lng,
       },
     })),
   };
+}
+
+/** Convert active moving/dropped twin breadcrumb trails into a GeoJSON LineString collection. */
+export function pinsToTrailsGeoJSON(
+  pins: AitherGeoPin[],
+): GeoJSON.FeatureCollection<GeoJSON.LineString> {
+  const features: GeoJSON.Feature<GeoJSON.LineString>[] = [];
+  for (const pin of pins) {
+    if (!pin.trail || pin.trail.length < 2) continue;
+    features.push({
+      type: 'Feature',
+      geometry: {
+        type: 'LineString',
+        coordinates: pin.trail,
+      },
+      properties: {
+        id: `${pin.id}-trail`,
+        handle: pin.handle,
+        district: pin.district,
+        district_color: districtColor(pin.district),
+      },
+    });
+  }
+  return { type: 'FeatureCollection', features };
+}
+
+export interface DropTwinResult {
+  ok: boolean;
+  pin: AitherGeoPin;
+  townUrl: string;
+  persisted: boolean;
+  error?: string;
+}
+
+/**
+ * Drop an allowlisted twin at any (lat, lng) on Earth via Genesis `POST /api/town/explore/drop`.
+ * Returns the live updated pin + canonical DarkMatter 3D World URL (`explore=1`).
+ */
+export async function dropTwinAtLocation(params: {
+  handle: string;
+  lat: number;
+  lng: number;
+  city?: string;
+  district?: string;
+  elevation_m?: number | null;
+  slope_deg?: number | null;
+  returnOrigin?: string;
+}): Promise<DropTwinResult> {
+  const handle = sanitizeHandle(params.handle) || 'aither';
+  const spec = DROPPABLE_TWINS.find((d) => d.handle === handle);
+  const district = params.district || spec?.district || 'civic';
+  const fallbackCity =
+    sanitizeAitherText(params.city, 80) || `${params.lat.toFixed(4)}, ${params.lng.toFixed(4)}`;
+
+  const fallbackPin: AitherGeoPin = {
+    id: `twin:${handle}`,
+    handle,
+    name: spec?.name || handle,
+    kind: 'twin',
+    district,
+    lat: params.lat,
+    lng: params.lng,
+    city: fallbackCity,
+    mood: 'curious',
+    stage: 'live',
+    form: spec?.form || 'explorer',
+    status_line: `Dropped at ${fallbackCity} — exploring real terrain`,
+    space_url: `/spaces/view/?h=${encodeURIComponent(handle)}`,
+    relay_channel: `#space-${handle}`,
+    darkmatter_url: '',
+    district_alert: 'nominal',
+    elevation_m: params.elevation_m ?? null,
+    slope_deg: params.slope_deg ?? null,
+    heading: 0,
+    speed: 0,
+    action: 'exploring',
+    trail: [[params.lng, params.lat]],
+    exploring: true,
+  };
+  fallbackPin.darkmatter_url = buildDarkMatterWorldUrl(fallbackPin, {
+    explore: true,
+    returnOrigin: params.returnOrigin,
+  });
+
+  try {
+    const res = await fetch(AITHER_EXPLORE_DROP_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        handle,
+        lat: Number(params.lat.toFixed(6)),
+        lng: Number(params.lng.toFixed(6)),
+        city: params.city || undefined,
+        district,
+        explore: true,
+      }),
+    });
+    if (!res.ok) {
+      return {
+        ok: true,
+        pin: fallbackPin,
+        townUrl: fallbackPin.darkmatter_url,
+        persisted: false,
+        error: `Drop endpoint HTTP ${res.status}`,
+      };
+    }
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    const rawTwin =
+      (body.twin && typeof body.twin === 'object' ? body.twin : null) ??
+      (body.pin && typeof body.pin === 'object' ? body.pin : null) ??
+      (typeof body.handle === 'string' ? body : null);
+    const parsedTwin = sanitizeAitherGeoPinRecord(rawTwin);
+    const mergedPin: AitherGeoPin = parsedTwin
+      ? {
+          ...fallbackPin,
+          ...parsedTwin,
+          elevation_m: parsedTwin.elevation_m ?? fallbackPin.elevation_m,
+          slope_deg: parsedTwin.slope_deg ?? fallbackPin.slope_deg,
+          trail:
+            parsedTwin.trail && parsedTwin.trail.length
+              ? parsedTwin.trail
+              : [[parsedTwin.lng, parsedTwin.lat]],
+          exploring: true,
+        }
+      : fallbackPin;
+    const rawTownUrl =
+      typeof body.town_url === 'string'
+        ? body.town_url
+        : typeof body.darkmatter_url === 'string'
+          ? body.darkmatter_url
+          : mergedPin.darkmatter_url;
+    const townUrl = buildDarkMatterWorldUrl(
+      {
+        ...mergedPin,
+        darkmatter_url: rawTownUrl,
+      },
+      { explore: true, returnOrigin: params.returnOrigin },
+    );
+    mergedPin.darkmatter_url = townUrl;
+    return { ok: true, pin: mergedPin, townUrl, persisted: true };
+  } catch (err) {
+    return {
+      ok: true,
+      pin: fallbackPin,
+      townUrl: fallbackPin.darkmatter_url,
+      persisted: false,
+      error: err instanceof Error ? err.message : 'Drop network error',
+    };
+  }
+}
+
+/** Notify mounted MapLibre pin hooks about an optimistic local drop. */
+export function emitAitherTwinDropped(pin: AitherGeoPin): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<AitherGeoPin>(AITHER_TWIN_DROPPED_EVENT, { detail: pin }));
+  }
 }
 
 /** Compact initials crest for map marker badges (2 chars max). */

@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { motion } from '@/lib/motion';
-import { ChevronLeft, ChevronRight, ChevronUp, ChevronDown } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Crosshair, Mountain } from 'lucide-react';
 import WorldviewLeftPanel, { LeftHudToolbar } from '@/components/WorldviewLeftPanel';
 
 import NewsFeed from '@/components/NewsFeed';
@@ -156,6 +156,9 @@ function DashboardInner() {
   const [tickerOpen, setTickerOpen] = useState(true);
   const [radialOpen, setRadialOpen] = useState(false);
   const [worldsOpen, setWorldsOpen] = useState(false);
+  const [terrain3D, setTerrain3D] = useState(false);
+  const [agentDropMode, setAgentDropMode] = useState(false);
+  const [agentDropHandle, setAgentDropHandle] = useState('aither');
   const [dockPrefsHydrated, setDockPrefsHydrated] = useState(false);
 
   // Persist UI panel states with viewport-safe map-first defaults
@@ -679,6 +682,18 @@ function DashboardInner() {
               setSarAoiEditorOpen(true);
             }}
             sarAoiListVersion={sarAoiListVersion}
+            terrain3D={terrain3D}
+            agentDropMode={agentDropMode}
+            agentDropHandle={agentDropHandle}
+            onAgentDropHandleChange={setAgentDropHandle}
+            onAgentDropCancelled={() => setAgentDropMode(false)}
+            onAgentDropped={() => {
+              setAgentDropMode(false);
+              setTerrain3D(true);
+              setActiveLayers((prev) =>
+                prev.aither_twins_spaces ? prev : { ...prev, aither_twins_spaces: true },
+              );
+            }}
           />
         </ErrorBoundary>
 
@@ -719,6 +734,46 @@ function DashboardInner() {
                   open={worldsOpen}
                   onClick={() => setWorldsOpen((v) => !v)}
                 />
+                <button
+                  type="button"
+                  data-testid="drop-agent-button"
+                  onClick={() => {
+                    setAgentDropMode((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        setActiveLayers((layers) =>
+                          layers.aither_twins_spaces
+                            ? layers
+                            : { ...layers, aither_twins_spaces: true },
+                        );
+                      }
+                      return next;
+                    });
+                  }}
+                  title="Drop a Digital Agent Twin anywhere on Earth to explore real 3D terrain"
+                  className={`pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded border font-mono text-[10px] font-bold tracking-[0.16em] uppercase transition-colors cursor-pointer ${
+                    agentDropMode
+                      ? 'bg-cyan-500/20 border-cyan-400/70 text-cyan-200 shadow-[0_0_14px_rgba(34,211,238,0.28)]'
+                      : 'bg-[#07080B]/85 border-white/15 text-zinc-200 hover:border-cyan-400/50 hover:text-cyan-200'
+                  }`}
+                >
+                  <Crosshair className="w-3 h-3" />
+                  <span>DROP AGENT</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="terrain-3d-button"
+                  onClick={() => setTerrain3D((v) => !v)}
+                  title="Toggle real 3D Terrarium elevation relief & 3D buildings"
+                  className={`pointer-events-auto inline-flex items-center gap-1 px-2 py-1 rounded border font-mono text-[10px] font-bold tracking-[0.14em] uppercase transition-colors cursor-pointer ${
+                    terrain3D
+                      ? 'bg-indigo-500/25 border-indigo-400/70 text-indigo-200 shadow-[0_0_12px_rgba(129,140,248,0.28)]'
+                      : 'bg-[#07080B]/85 border-white/15 text-zinc-300 hover:border-indigo-400/50 hover:text-indigo-200'
+                  }`}
+                >
+                  <Mountain className="w-3 h-3" />
+                  <span>3D</span>
+                </button>
               </div>
             </motion.div>
 

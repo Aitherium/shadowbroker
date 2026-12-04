@@ -4,18 +4,22 @@
  * Live Aither Twins & Spaces geospatial pins hook.
  *
  * Hydrates public Earth coordinates from `GET https://api.aitherium.com/api/town/geo-pins`
- * (refreshed every 60s) and subscribes to `EventSource('https://api.aitherium.com/api/town/stream')`
- * (`twin.presence` + `world_pulse`) to update twin mood, stage, status_line, and district alert
- * halos directly on ShadowBroker's MapLibre canvas in real time.
+ * (refreshed every 60s), listens to optimistic local drop events (`sb:aither-twin-dropped`),
+ * and subscribes to `EventSource('https://api.aitherium.com/api/town/stream')`
+ * (`twin.presence` + `world_pulse`) to live-update moving twin `(lat, lng, heading,
+ * elevation_m, slope_deg, action, trail)` and district alert halos in real time.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AITHER_GEO_PINS_URL,
   AITHER_TOWN_STREAM_URL,
+  AITHER_TWIN_DROPPED_EVENT,
+  applyDroppedPinOptimistic,
   applyTwinPresenceUpdate,
   applyWorldPulseUpdate,
   pinsToGeoJSON,
+  pinsToTrailsGeoJSON,
   sanitizeAitherGeoPinsPayload,
   setAitherGeoPinsCount,
   type AitherGeoPin,
@@ -26,17 +30,24 @@ export type AitherStreamStatus = 'idle' | 'connecting' | 'live' | 'degraded';
 export interface AitherGeoPinsState {
   pins: AitherGeoPin[];
   geojson: GeoJSON.FeatureCollection<GeoJSON.Point>;
+  trailsGeoJSON: GeoJSON.FeatureCollection<GeoJSON.LineString>;
   loading: boolean;
   streamStatus: AitherStreamStatus;
   error: string | null;
   updatedAt: string | null;
+  applyLocalDrop: (pin: AitherGeoPin) => void;
 }
 
 const POLL_INTERVAL_MS = 60_000;
 const SSE_RECONNECT_BASE_MS = 5_000;
 const SSE_RECONNECT_MAX_MS = 30_000;
 
-const EMPTY_FC: GeoJSON.FeatureCollection<GeoJSON.Point> = {
+const EMPTY_POINTS_FC: GeoJSON.FeatureCollection<GeoJSON.Point> = {
+  type: 'FeatureCollection',
+  features: [],
+};
+
+const EMPTY_TRAILS_FC: GeoJSON.FeatureCollection<GeoJSON.LineString> = {
   type: 'FeatureCollection',
   features: [],
 };
@@ -47,6 +58,14 @@ export function useAitherGeoPins(enabled: boolean): AitherGeoPinsState {
   const [streamStatus, setStreamStatus] = useState<AitherStreamStatus>('idle');
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+
+  const applyLocalDrop = useCallback((dropped: AitherGeoPin) => {
+    setPins((prev) => {
+      const next = applyDroppedPinOptimistic(prev, dropped);
+      setAitherGeoPinsCount(next.length);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     if (!enabled) {
@@ -64,6 +83,14 @@ export function useAitherGeoPins(enabled: boolean): AitherGeoPinsState {
     let eventSource: EventSource | null = null;
     let reconnectAttempt = 0;
     let activeController: AbortController | null = null;
+
+    const onLocalDropEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<AitherGeoPin>).detail;
+      if (detail && typeof detail === 'object' && detail.handle) {
+        applyLocalDrop(detail);
+      }
+    };
+    window.addEventListener(AITHER_TWIN_DROPPED_EVENT, onLocalDropEvent);
 
     const fetchPins = async (isInitial: boolean) => {
       activeController?.abort();
@@ -111,16 +138,25 @@ export function useAitherGeoPins(enabled: boolean): AitherGeoPinsState {
           setStreamStatus('live');
         };
 
-        es.addEventListener('twin.presence', (ev) => {
+        const handlePresenceFrame = (ev: Event) => {
           if (cancelled) return;
           try {
             const payload = JSON.parse((ev as MessageEvent<string>).data);
             setStreamStatus('live');
-            setPins((prev) => applyTwinPresenceUpdate(prev, payload));
+            setPins((prev) => {
+              const next = applyTwinPresenceUpdate(prev, payload);
+              if (next.length !== prev.length) setAitherGeoPinsCount(next.length);
+              return next;
+            });
           } catch {
             /* ignore malformed frame */
           }
-        });
+        };
+
+        es.addEventListener('twin.presence', handlePresenceFrame);
+        es.addEventListener('twin.explore.drop', handlePresenceFrame);
+        es.addEventListener('twin.explore.pose', handlePresenceFrame);
+        es.addEventListener('twin.thought', handlePresenceFrame);
 
         es.addEventListener('world_pulse', (ev) => {
           if (cancelled) return;
@@ -156,14 +192,19 @@ export function useAitherGeoPins(enabled: boolean): AitherGeoPinsState {
 
     return () => {
       cancelled = true;
+      window.removeEventListener(AITHER_TWIN_DROPPED_EVENT, onLocalDropEvent);
       activeController?.abort();
       if (pollTimer) clearInterval(pollTimer);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (eventSource) eventSource.close();
     };
-  }, [enabled]);
+  }, [enabled, applyLocalDrop]);
 
-  const geojson = useMemo(() => (pins.length ? pinsToGeoJSON(pins) : EMPTY_FC), [pins]);
+  const geojson = useMemo(() => (pins.length ? pinsToGeoJSON(pins) : EMPTY_POINTS_FC), [pins]);
+  const trailsGeoJSON = useMemo(
+    () => (pins.length ? pinsToTrailsGeoJSON(pins) : EMPTY_TRAILS_FC),
+    [pins],
+  );
 
-  return { pins, geojson, loading, streamStatus, error, updatedAt };
+  return { pins, geojson, trailsGeoJSON, loading, streamStatus, error, updatedAt, applyLocalDrop };
 }

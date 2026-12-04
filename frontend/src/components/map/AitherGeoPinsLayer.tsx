@@ -4,17 +4,21 @@
  * Native Aither Twins & Spaces geospatial layer for ShadowBroker's MapLibre canvas.
  *
  * Renders:
- *  1. WebGL <Source>/<Layer> pulsing district halos & clickable beacon circles
+ *  1. WebGL glowing walk-trail LineStrings (`aither-geo-pins-trails-source`) for
+ *     live exploring/dropped twins.
+ *  2. WebGL <Source>/<Layer> pulsing district halos & clickable beacon circles
  *     directly inside the MapLibre canvas (`aither-geo-pins-layer`).
- *  2. Crisp native MapLibre <Marker> Twin/Space emblems anchored to real Earth
- *     [lng, lat] with live mood dots and @handle tags.
- *  3. Native MapLibre <Popup> card (`AitherGeoPinPopupBody`) with direct Space link,
- *     Relay link, and "Enter DarkMatter 3D World" button targeting town.aitherium.com.
+ *  3. Crisp native MapLibre <Marker> Twin/Space emblems anchored to real Earth
+ *     [lng, lat] with live directional heading cone, mood dot, live action/thought
+ *     pill, and @handle tag.
+ *  4. Native MapLibre <Popup> card (`AitherGeoPinPopupBody`) with elevation/slope
+ *     telemetry, Follow Twin camera lock, Space & Relay links, and 1-click
+ *     "Enter Real 3D Terrain (DarkMatter)" targeting town.aitherium.com.
  */
 
 import React, { useEffect, useState } from 'react';
 import { Layer, Marker, Source } from 'react-map-gl/maplibre';
-import { Compass, ExternalLink, MessageSquare, Sparkles } from 'lucide-react';
+import { Compass, Crosshair, ExternalLink, MessageSquare, Mountain, Sparkles } from 'lucide-react';
 import {
   AITHER_GEO_PIN_ENTITY_TYPE,
   buildDarkMatterWorldUrl,
@@ -55,6 +59,7 @@ export interface AitherGeoPinsLayerProps {
   visible: boolean;
   zoom: number;
   selectedPinId?: string | number | null;
+  followedHandle?: string | null;
   onSelectPin: (pin: AitherGeoPin) => void;
 }
 
@@ -63,6 +68,7 @@ export default function AitherGeoPinsLayer({
   visible,
   zoom,
   selectedPinId,
+  followedHandle,
   onSelectPin,
 }: AitherGeoPinsLayerProps) {
   const active = visible && state.pins.length > 0;
@@ -71,9 +77,38 @@ export default function AitherGeoPinsLayer({
   if (!active) return null;
 
   const showHandlePill = zoom >= 2.2;
+  const hasTrails = state.trailsGeoJSON.features.length > 0;
 
   return (
     <>
+      {/* WebGL glowing walk-trail LineStrings for dropped / exploring twins */}
+      {hasTrails && (
+        <Source id="aither-geo-pins-trails-source" type="geojson" data={state.trailsGeoJSON}>
+          <Layer
+            id="aither-geo-pins-trails-glow"
+            type="line"
+            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+            paint={{
+              'line-color': ['get', 'district_color'],
+              'line-width': 6,
+              'line-opacity': 0.25,
+              'line-blur': 3,
+            }}
+          />
+          <Layer
+            id="aither-geo-pins-trails-line"
+            type="line"
+            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+            paint={{
+              'line-color': ['get', 'district_color'],
+              'line-width': 2.2,
+              'line-opacity': 0.92,
+              'line-dasharray': [2, 1.2],
+            }}
+          />
+        </Source>
+      )}
+
       {/* WebGL pulsing district halos & GL hit-targets */}
       <Source id="aither-geo-pins-source" type="geojson" data={state.geojson}>
         <Layer
@@ -115,13 +150,26 @@ export default function AitherGeoPinsLayer({
         />
       </Source>
 
-      {/* Native MapLibre <Marker> Twin & Space avatar/mood emblems */}
+      {/* Native MapLibre <Marker> Twin & Space avatar/mood/heading emblems */}
       {state.pins.map((pin) => {
         const accent = districtColor(pin.district);
         const moodDot = moodColor(pin.mood);
         const isSelected = selectedPinId === pin.id;
+        const isFollowed = followedHandle === pin.handle;
         const isSpace = pin.kind === 'space';
         const monogram = pinMonogram(pin);
+        const showHeadingCone =
+          !isSpace &&
+          pin.heading !== null &&
+          pin.heading !== undefined &&
+          (pin.exploring || (pin.speed ?? 0) > 0.05 || (pin.trail?.length ?? 0) > 1);
+        const livePill =
+          pin.thought ||
+          (pin.exploring
+            ? pin.action && pin.status_line
+              ? `${pin.action} · ${pin.status_line}`
+              : pin.status_line || pin.action || ''
+            : '');
 
         return (
           <Marker
@@ -129,7 +177,7 @@ export default function AitherGeoPinsLayer({
             longitude={pin.lng}
             latitude={pin.lat}
             anchor="center"
-            style={{ zIndex: isSelected ? 120 : isSpace ? 96 : 100 }}
+            style={{ zIndex: isSelected || isFollowed ? 125 : isSpace ? 96 : 100 }}
             onClick={(e) => {
               e.originalEvent.stopPropagation();
               onSelectPin(pin);
@@ -142,54 +190,96 @@ export default function AitherGeoPinsLayer({
               title={`${pin.name} (@${pin.handle}) · ${pin.mood}${pin.city ? ` · ${pin.city}` : ''}`}
               className="group relative flex flex-col items-center cursor-pointer focus:outline-none select-none"
             >
-              {/* Emblem crest */}
-              <span
-                className="relative flex items-center justify-center font-mono font-bold transition-transform duration-150 group-hover:scale-110"
-                style={{
-                  width: isSelected ? 34 : 28,
-                  height: isSelected ? 34 : 28,
-                  borderRadius: isSpace ? '7px' : '9999px',
-                  transform: isSpace ? 'rotate(45deg)' : undefined,
-                  backgroundColor: '#07080B',
-                  border: `${isSelected ? 2 : 1.5}px solid ${accent}`,
-                  boxShadow: isSelected
-                    ? `0 0 18px ${accent}aa, 0 0 0 3px ${accent}33`
-                    : `0 0 12px ${accent}55, 0 2px 6px rgba(0,0,0,0.85)`,
-                  color: '#F8FAFC',
-                  fontSize: isSelected ? '11px' : '10px',
-                  letterSpacing: '0.04em',
-                }}
-              >
-                <span style={{ transform: isSpace ? 'rotate(-45deg)' : undefined }}>{monogram}</span>
-                {/* Live mood indicator dot */}
+              {/* Floating live thought / action pill for active exploring twins */}
+              {livePill && (zoom >= 6 || isSelected || isFollowed) && (
                 <span
-                  aria-hidden="true"
-                  className="absolute rounded-full"
+                  data-testid={`aither-geo-pin-thought-${pin.handle}`}
+                  className="mb-1 max-w-[150px] truncate px-1.5 py-0.5 rounded font-mono text-[8.5px] tracking-wide text-zinc-100"
                   style={{
-                    width: 8,
-                    height: 8,
-                    top: -2,
-                    right: -2,
-                    backgroundColor: moodDot,
-                    border: '1.5px solid #07080B',
-                    boxShadow: `0 0 6px ${moodDot}`,
-                    transform: isSpace ? 'rotate(-45deg)' : undefined,
+                    backgroundColor: 'rgba(7, 8, 11, 0.92)',
+                    border: `1px solid ${accent}66`,
+                    boxShadow: '0 4px 12px rgba(0,0,0,0.75)',
                   }}
-                />
+                >
+                  {livePill}
+                </span>
+              )}
+
+              {/* Emblem container with optional directional heading cone */}
+              <span className="relative flex items-center justify-center">
+                {showHeadingCone && (
+                  <svg
+                    aria-hidden="true"
+                    width="64"
+                    height="64"
+                    viewBox="0 0 64 64"
+                    className="absolute pointer-events-none"
+                    style={{
+                      transform: `rotate(${pin.heading ?? 0}deg)`,
+                      transition: 'transform 350ms ease-out',
+                    }}
+                  >
+                    <defs>
+                      <linearGradient id={`cone-${pin.handle}`} x1="0" y1="1" x2="0" y2="0">
+                        <stop offset="0%" stopColor={accent} stopOpacity="0.65" />
+                        <stop offset="100%" stopColor={accent} stopOpacity="0.0" />
+                      </linearGradient>
+                    </defs>
+                    <path d="M 32 32 L 19 4 A 30 30 0 0 1 45 4 Z" fill={`url(#cone-${pin.handle})`} />
+                  </svg>
+                )}
+
+                <span
+                  className="relative flex items-center justify-center font-mono font-bold transition-transform duration-150 group-hover:scale-110"
+                  style={{
+                    width: isSelected || isFollowed ? 34 : 28,
+                    height: isSelected || isFollowed ? 34 : 28,
+                    borderRadius: isSpace ? '7px' : '9999px',
+                    transform: isSpace ? 'rotate(45deg)' : undefined,
+                    backgroundColor: '#07080B',
+                    border: `${isSelected || isFollowed ? 2 : 1.5}px solid ${accent}`,
+                    boxShadow:
+                      isSelected || isFollowed
+                        ? `0 0 18px ${accent}aa, 0 0 0 3px ${accent}33`
+                        : `0 0 12px ${accent}55, 0 2px 6px rgba(0,0,0,0.85)`,
+                    color: '#F8FAFC',
+                    fontSize: isSelected || isFollowed ? '11px' : '10px',
+                    letterSpacing: '0.04em',
+                  }}
+                >
+                  <span style={{ transform: isSpace ? 'rotate(-45deg)' : undefined }}>{monogram}</span>
+                  {/* Live mood indicator dot */}
+                  <span
+                    aria-hidden="true"
+                    className="absolute rounded-full"
+                    style={{
+                      width: 8,
+                      height: 8,
+                      top: -2,
+                      right: -2,
+                      backgroundColor: moodDot,
+                      border: '1.5px solid #07080B',
+                      boxShadow: `0 0 6px ${moodDot}`,
+                      transform: isSpace ? 'rotate(-45deg)' : undefined,
+                    }}
+                  />
+                </span>
               </span>
 
               {/* Compact @handle label pill */}
-              {(showHandlePill || isSelected) && (
+              {(showHandlePill || isSelected || isFollowed) && (
                 <span
                   className="mt-1 px-1.5 py-[1px] rounded font-mono text-[9px] font-semibold tracking-wider whitespace-nowrap leading-tight transition-colors"
                   style={{
-                    backgroundColor: isSelected ? 'rgba(12, 14, 19, 0.96)' : 'rgba(7, 8, 11, 0.86)',
-                    border: `1px solid ${isSelected ? accent : 'rgba(255,255,255,0.14)'}`,
-                    color: isSelected ? '#FFFFFF' : '#E2E8F0',
+                    backgroundColor:
+                      isSelected || isFollowed ? 'rgba(12, 14, 19, 0.96)' : 'rgba(7, 8, 11, 0.86)',
+                    border: `1px solid ${isSelected || isFollowed ? accent : 'rgba(255,255,255,0.14)'}`,
+                    color: isSelected || isFollowed ? '#FFFFFF' : '#E2E8F0',
                     textShadow: '0 1px 2px rgba(0,0,0,0.9)',
                   }}
                 >
                   @{pin.handle}
+                  {pin.elevation_m != null && zoom >= 9 ? ` · ${Math.round(pin.elevation_m)}m` : ''}
                 </span>
               )}
             </button>
@@ -205,6 +295,8 @@ export default function AitherGeoPinsLayer({
 export interface AitherGeoPinPopupBodyProps {
   pin: AitherGeoPin;
   streamStatus?: AitherGeoPinsState['streamStatus'];
+  following?: boolean;
+  onToggleFollow?: (handle: string) => void;
   onClose?: () => void;
   onEnterDarkMatter?: (pin: AitherGeoPin, url: string) => void;
 }
@@ -212,13 +304,18 @@ export interface AitherGeoPinPopupBodyProps {
 export function AitherGeoPinPopupBody({
   pin,
   streamStatus,
+  following = false,
+  onToggleFollow,
   onClose,
   onEnterDarkMatter,
 }: AitherGeoPinPopupBodyProps) {
   const accent = districtColor(pin.district);
   const moodDot = moodColor(pin.mood);
   const returnOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
-  const darkmatterUrl = buildDarkMatterWorldUrl(pin, { returnOrigin });
+  const darkmatterUrl = buildDarkMatterWorldUrl(pin, {
+    returnOrigin,
+    explore: true,
+  });
   const spaceUrl = buildSpaceUrl(pin);
   const relayUrl = buildRelayUrl(pin);
   const monogram = pinMonogram(pin);
@@ -240,6 +337,8 @@ export function AitherGeoPinPopupBody({
             city: pin.city,
             district: pin.district,
             mood: pin.mood,
+            elevation_m: pin.elevation_m ?? null,
+            slope_deg: pin.slope_deg ?? null,
             url: darkmatterUrl,
           },
           '*',
@@ -254,7 +353,7 @@ export function AitherGeoPinPopupBody({
   return (
     <div
       data-testid="aither-geo-pin-popup"
-      className="map-popup bg-[#07080B] text-[#E5E7EB] min-w-[270px] max-w-[320px] font-mono"
+      className="map-popup bg-[#07080B] text-[#E5E7EB] min-w-[280px] max-w-[332px] font-mono"
       style={{ border: `1px solid ${accent}66`, boxShadow: '0 14px 36px rgba(0,0,0,0.85)' }}
     >
       {/* Header */}
@@ -299,7 +398,7 @@ export function AitherGeoPinPopupBody({
                 className="inline-block w-1.5 h-1.5 rounded-full"
                 style={{ backgroundColor: moodDot }}
               />
-              {pin.mood}
+              {pin.action || pin.mood}
             </span>
             {streamStatus === 'live' && (
               <span className="ml-auto text-[8px] tracking-widest text-emerald-400 uppercase">
@@ -321,16 +420,16 @@ export function AitherGeoPinPopupBody({
       </div>
 
       {/* Location & status */}
-      {pin.status_line && (
+      {(pin.thought || pin.status_line) && (
         <p className="text-[11px] leading-snug text-zinc-200 mb-2 font-sans">
-          {pin.status_line}
+          {pin.thought || pin.status_line}
         </p>
       )}
 
-      <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[10px] text-zinc-400 bg-[#0C0E13] border border-white/[0.08] rounded px-2 py-1.5 mb-2.5">
+      <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[10px] text-zinc-400 bg-[#0C0E13] border border-white/[0.08] rounded px-2 py-1.5 mb-2">
         <div>
           <span className="text-zinc-500 uppercase text-[8px] block">ANCHOR</span>
-          <span className="text-zinc-200 truncate block">{pin.city || 'Earth Hub'}</span>
+          <span className="text-zinc-200 truncate block">{pin.city || 'Earth Drop'}</span>
         </div>
         <div>
           <span className="text-zinc-500 uppercase text-[8px] block">DISTRICT</span>
@@ -342,23 +441,51 @@ export function AitherGeoPinPopupBody({
         <div>
           <span className="text-zinc-500 uppercase text-[8px] block">COORDS</span>
           <span className="text-zinc-300 tabular-nums">
-            {pin.lat.toFixed(3)}, {pin.lng.toFixed(3)}
+            {pin.lat.toFixed(4)}, {pin.lng.toFixed(4)}
           </span>
         </div>
         <div>
-          <span className="text-zinc-500 uppercase text-[8px] block">FORM / STAGE</span>
-          <span className="text-zinc-300 truncate block">
-            {pin.form} · {pin.stage}
+          <span className="text-zinc-500 uppercase text-[8px] block">TERRAIN / MOTION</span>
+          <span className="text-zinc-300 tabular-nums truncate block">
+            {pin.elevation_m != null
+              ? `${Math.round(pin.elevation_m)}m${pin.slope_deg != null ? ` · ${pin.slope_deg.toFixed(1)}°` : ''}`
+              : `${pin.form} · ${pin.stage}`}
           </span>
         </div>
       </div>
 
-      {/* Primary CTA: Enter Real DarkMatter 3D World */}
+      {/* Follow Twin + Heading/Trail bar */}
+      {!isSpace && onToggleFollow && (
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <button
+            type="button"
+            data-testid="follow-twin-btn"
+            onClick={() => onToggleFollow(pin.handle)}
+            className={`flex-1 flex items-center justify-center gap-1.5 px-2 py-1 rounded text-[9.5px] font-bold tracking-wider uppercase transition-colors border ${
+              following
+                ? 'border-cyan-400/80 bg-cyan-950/70 text-cyan-100'
+                : 'border-white/[0.12] bg-[#0C0E13] text-zinc-300 hover:border-cyan-500/50 hover:text-white'
+            }`}
+          >
+            <Crosshair size={10} className={following ? 'text-cyan-300' : 'text-zinc-400'} />
+            <span>{following ? 'Following Twin (Lock ON)' : 'Follow Twin'}</span>
+          </button>
+          {pin.heading != null && (
+            <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#0C0E13] border border-white/[0.08] text-[9.5px] text-zinc-300 tabular-nums">
+              <Mountain size={10} style={{ color: accent }} />
+              {Math.round(pin.heading)}°
+              {pin.speed != null && pin.speed > 0 ? ` · ${pin.speed.toFixed(1)}m/s` : ''}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Primary CTA: Enter Real DarkMatter 3D Terrain */}
       <a
         href={darkmatterUrl}
         data-testid="enter-darkmatter-btn"
         onClick={handleEnterClick}
-        className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded text-[10px] font-bold tracking-[0.14em] uppercase transition-colors mb-2"
+        className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded text-[10px] font-bold tracking-[0.13em] uppercase transition-colors mb-2"
         style={{
           backgroundColor: `${accent}24`,
           border: `1px solid ${accent}99`,
@@ -366,7 +493,7 @@ export function AitherGeoPinPopupBody({
         }}
       >
         <Sparkles size={12} style={{ color: accent }} />
-        <span>Enter DarkMatter 3D World</span>
+        <span>Enter Real 3D Terrain (DarkMatter)</span>
       </a>
 
       {/* Secondary doors: AitherSpace + Relay */}
