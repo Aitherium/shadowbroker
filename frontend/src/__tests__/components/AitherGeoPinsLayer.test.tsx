@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AitherGeoPinPopupBody } from '@/components/map/AitherGeoPinsLayer';
 import AitherWorldsDrawer from '@/components/AitherWorldsDrawer';
-import { sanitizeAitherGeoPinsPayload } from '@/lib/aitherGeoPins';
+import { applyTwinReactionUpdate, sanitizeAitherGeoPinsPayload } from '@/lib/aitherGeoPins';
 
 afterEach(() => {
   cleanup();
@@ -77,6 +77,69 @@ describe('AitherGeoPinPopupBody', () => {
     fireEvent.click(dmBtn);
     expect(onEnter).toHaveBeenCalledTimes(1);
     expect(onEnter.mock.calls[0][0].handle).toBe('aither');
+  });
+
+  it('renders live situated thought, CNS neurochemistry pills, honest model badge, and nearest CCTV preview', () => {
+    const { pins } = sanitizeAitherGeoPinsPayload({
+      pins: [
+        {
+          id: 'twin:aither',
+          handle: 'aither',
+          name: 'Aither',
+          kind: 'twin',
+          district: 'civic',
+          lat: 37.7544,
+          lng: -122.4477,
+          city: 'Twin Peaks',
+          mood: 'curious',
+          stage: 'live',
+          form: 'luminary',
+          status_line: 'Dropped at Twin Peaks',
+          elevation_m: 248.7,
+          slope_deg: 27.6,
+        },
+      ],
+    });
+    const reacted = applyTwinReactionUpdate(pins, {
+      handle: 'aither',
+      thought: 'Ridge wind picking up at 249m elevation.',
+      spoken_line: 'Watching seven flights bank over San Francisco Bay.',
+      expression: 'surprised',
+      model: 'deepseek-v4-flash',
+      cns: { curiosity: 0.85, awe: 0.91, caution: 0.24 },
+      recalled_count: 3,
+      nearby_cctv: [
+        {
+          id: 'sf-cam-1',
+          title: 'US-101 @ Octavia St',
+          proxy_url: '/api/cctv/media?url=https%3A%2F%2Fcwwp2.dot.ca.gov%2Fcam.jpg',
+          distance_km: 1.2,
+          source_agency: 'Caltrans',
+        },
+      ],
+    });
+
+    render(<AitherGeoPinPopupBody pin={reacted[0]} streamStatus="live" />);
+
+    const panel = screen.getByTestId('aither-reaction-panel');
+    expect(panel.textContent).toContain('Watching seven flights bank over San Francisco Bay.');
+    expect(panel.textContent).toContain('Ridge wind picking up at 249m elevation.');
+    expect(panel.textContent).toContain('3 mem');
+    expect(screen.getByTestId('aither-reaction-model').textContent).toBe('deepseek-v4-flash');
+
+    const cns = screen.getByTestId('aither-cns-pills');
+    expect(cns.textContent).toContain('Curiosity');
+    expect(cns.textContent).toContain('85%');
+    expect(cns.textContent).toContain('Awe');
+    expect(cns.textContent).toContain('91%');
+    expect(cns.textContent).toContain('Caution');
+    expect(cns.textContent).toContain('24%');
+
+    const cctv = screen.getByTestId('aither-nearby-cctv');
+    expect(cctv.textContent).toContain('US-101 @ Octavia St');
+    expect(cctv.textContent).toContain('1.2km');
+    const img = cctv.querySelector('img');
+    expect(img?.getAttribute('src')).toContain('/api/cctv/media?url=');
   });
 });
 

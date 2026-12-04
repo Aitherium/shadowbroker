@@ -49,6 +49,34 @@ export const DROPPABLE_TWINS: readonly DroppableTwinSpec[] = [
   { handle: 'david', name: 'David', district: 'commons', form: 'explorer' },
 ] as const;
 
+export interface AitherCnsNeurochemistry {
+  curiosity: number;
+  caution: number;
+  awe: number;
+  surprise?: number;
+  cns_steps?: number;
+}
+
+export interface AitherNearbyCctv {
+  id: string;
+  title: string;
+  proxy_url: string;
+  distance_km?: number | null;
+  source_agency?: string;
+}
+
+export interface AitherTwinReaction {
+  thought: string;
+  spoken_line: string;
+  expression: string;
+  model: string;
+  cns: AitherCnsNeurochemistry | null;
+  recalled_count: number;
+  nearby_cctv: AitherNearbyCctv[];
+  motion_clip?: string;
+  updated_at?: string | null;
+}
+
 export interface AitherGeoPin {
   id: string;
   handle: string;
@@ -72,6 +100,13 @@ export interface AitherGeoPin {
   speed?: number | null;
   action?: string;
   thought?: string;
+  spoken_line?: string;
+  expression?: string;
+  model?: string;
+  cns?: AitherCnsNeurochemistry | null;
+  recalled_count?: number;
+  nearby_cctv?: AitherNearbyCctv[];
+  reaction?: AitherTwinReaction | null;
   trail?: [number, number][];
   exploring?: boolean;
 }
@@ -282,6 +317,73 @@ export function buildRelayUrl(pin: Pick<AitherGeoPin, 'handle' | 'relay_channel'
   return `${AITHER_APP_ORIGIN}/relay?channel=${encodeURIComponent(normalized)}`;
 }
 
+function clampUnit(v: unknown, fallback = 0): number {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(1, n));
+}
+
+/** Validate and clamp AitherCNS continuous neurochemistry vector (`curiosity`, `caution`, `awe`). */
+export function sanitizeCnsNeurochemistry(raw: unknown): AitherCnsNeurochemistry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const hasAny =
+    r.curiosity !== undefined || r.caution !== undefined || r.awe !== undefined;
+  if (!hasAny) return null;
+  const surprise = finiteNumOrNull(r.surprise, 0, 1);
+  const cnsSteps = finiteNumOrNull(r.cns_steps, 0, 1_000_000);
+  return {
+    curiosity: clampUnit(r.curiosity, 0),
+    caution: clampUnit(r.caution, 0),
+    awe: clampUnit(r.awe, 0),
+    ...(surprise !== null ? { surprise } : {}),
+    ...(cnsSteps !== null ? { cns_steps: Math.round(cnsSteps) } : {}),
+  };
+}
+
+/** Sanitize nearest live ShadowBroker CCTV entries into safe same-origin `/api/cctv/media?url=...` items. */
+export function sanitizeNearbyCctvList(raw: unknown): AitherNearbyCctv[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AitherNearbyCctv[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const rawProxy = typeof r.proxy_url === 'string' ? r.proxy_url.trim() : '';
+    const rawMedia = typeof r.media_url === 'string' ? r.media_url.trim() : '';
+    let proxyUrl = '';
+    if (rawProxy.startsWith('/api/cctv/media?')) {
+      proxyUrl = rawProxy;
+    } else if (rawMedia) {
+      try {
+        const u = new URL(rawMedia);
+        if (u.protocol === 'https:' || u.protocol === 'http:') {
+          proxyUrl = `/api/cctv/media?url=${encodeURIComponent(u.toString())}`;
+        }
+      } catch {
+        /* ignore malformed url */
+      }
+    }
+    if (!proxyUrl || seen.has(proxyUrl)) continue;
+    seen.add(proxyUrl);
+    const id = sanitizeAitherText(r.id, 80) || `cctv-${out.length + 1}`;
+    const title =
+      sanitizeAitherText(r.title || r.name || r.direction_facing || r.source_agency, 96) ||
+      'Live Camera';
+    const distanceKm = finiteNumOrNull(r.distance_km, 0, 5000);
+    const sourceAgency = sanitizeAitherText(r.source_agency, 48) || undefined;
+    out.push({
+      id,
+      title,
+      proxy_url: proxyUrl,
+      distance_km: distanceKm,
+      source_agency: sourceAgency,
+    });
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
 /** Build a sanitized AitherGeoPin from an arbitrary object (geo-pins, drop response, or SSE twin). */
 export function sanitizeAitherGeoPinRecord(raw: unknown): AitherGeoPin | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -313,9 +415,31 @@ export function sanitizeAitherGeoPinRecord(raw: unknown): AitherGeoPin | null {
   const heading = rawHeading !== null ? ((rawHeading % 360) + 360) % 360 : null;
   const speed = finiteNumOrNull(r.speed, 0, 120);
   const action = sanitizeAitherText(r.action, 48).toLowerCase();
-  const thought = sanitizeAitherText(r.thought, 180);
+  const thought = sanitizeAitherText(r.thought, 220);
+  const spokenLine = sanitizeAitherText(r.spoken_line, 220);
+  const expression = sanitizeAitherText(r.expression, 32).toLowerCase();
+  const model = sanitizeAitherText(r.model, 64);
+  const cns = sanitizeCnsNeurochemistry(r.cns);
+  const recalledCount =
+    finiteNumOrNull(r.recalled_count, 0, 1000) ??
+    (Array.isArray(r.recalled_memories) ? r.recalled_memories.length : 0);
+  const nearbyCctv = sanitizeNearbyCctvList(r.nearby_cctv);
   const trail = sanitizeTrail(r.trail);
   const exploring = Boolean(r.exploring || action === 'walking' || action === 'exploring' || trail.length > 1);
+  const hasReaction = Boolean(thought || spokenLine || cns || model);
+  const reaction: AitherTwinReaction | null = hasReaction
+    ? {
+        thought,
+        spoken_line: spokenLine,
+        expression,
+        model,
+        cns,
+        recalled_count: Math.round(recalledCount),
+        nearby_cctv: nearbyCctv,
+        motion_clip: sanitizeAitherText(r.motion_clip, 64) || undefined,
+        updated_at: typeof r.updatedAt === 'string' ? sanitizeAitherText(r.updatedAt, 48) : null,
+      }
+    : null;
 
   const pin: AitherGeoPin = {
     id,
@@ -340,6 +464,13 @@ export function sanitizeAitherGeoPinRecord(raw: unknown): AitherGeoPin | null {
     speed,
     action,
     thought,
+    spoken_line: spokenLine || undefined,
+    expression: expression || undefined,
+    model: model || undefined,
+    cns,
+    recalled_count: Math.round(recalledCount),
+    nearby_cctv: nearbyCctv.length ? nearbyCctv : undefined,
+    reaction,
     trail: trail.length ? trail : undefined,
     exploring,
   };
@@ -504,6 +635,106 @@ export function applyTwinPresenceUpdate(pins: AitherGeoPin[], rawEvent: unknown)
   return changed ? next : pins;
 }
 
+/** Merge live `twin.reaction` SSE events (situated thought, CNS neurochemistry, model, CCTV) into pins. */
+export function applyTwinReactionUpdate(pins: AitherGeoPin[], rawEvent: unknown): AitherGeoPin[] {
+  if (!rawEvent || typeof rawEvent !== 'object') return pins;
+  const obj = rawEvent as Record<string, unknown>;
+  const items: unknown[] = Array.isArray(obj.reactions)
+    ? obj.reactions
+    : obj.reaction && typeof obj.reaction === 'object'
+      ? [obj.reaction]
+      : typeof obj.handle === 'string'
+        ? [obj]
+        : [];
+  if (!items.length) return pins;
+
+  const byHandle = new Map<string, Record<string, unknown>>();
+  for (const entry of items) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as Record<string, unknown>;
+    const h = sanitizeHandle(rec.handle);
+    if (h) byHandle.set(h, rec);
+  }
+  if (!byHandle.size) return pins;
+
+  let changed = false;
+  const seen = new Set<string>();
+  const next = pins.map((pin) => {
+    seen.add(pin.handle);
+    const rec = byHandle.get(pin.handle);
+    if (!rec) return pin;
+
+    const thought = sanitizeAitherText(rec.thought, 220) || pin.thought || '';
+    const spokenLine = sanitizeAitherText(rec.spoken_line, 220) || pin.spoken_line || '';
+    const expression = sanitizeAitherText(rec.expression, 32).toLowerCase() || pin.expression || '';
+    const model = sanitizeAitherText(rec.model, 64) || pin.model || '';
+    const mood = sanitizeAitherText(rec.mood, 32).toLowerCase() || pin.mood;
+    const motionClip = sanitizeAitherText(rec.motion_clip, 64) || pin.reaction?.motion_clip || undefined;
+    const cns = sanitizeCnsNeurochemistry(rec.cns) ?? pin.cns ?? null;
+    const recalledRaw = finiteNumOrNull(rec.recalled_count, 0, 1000);
+    const recalledCount =
+      recalledRaw !== null
+        ? Math.round(recalledRaw)
+        : Array.isArray(rec.recalled_memories)
+          ? rec.recalled_memories.length
+          : pin.recalled_count ?? 0;
+    const incomingCctv = sanitizeNearbyCctvList(rec.nearby_cctv);
+    const nearbyCctv = incomingCctv.length ? incomingCctv : pin.nearby_cctv ?? [];
+    const updatedAt =
+      typeof rec.updatedAt === 'string'
+        ? sanitizeAitherText(rec.updatedAt, 48)
+        : typeof rec.updated_at === 'string'
+          ? sanitizeAitherText(rec.updated_at, 48)
+          : new Date().toISOString();
+
+    const patchLat = finiteCoord(rec.lat, -90, 90);
+    const patchLng = finiteCoord(rec.lng, -180, 180);
+    const lat = patchLat !== null ? patchLat : pin.lat;
+    const lng = patchLng !== null ? patchLng : pin.lng;
+
+    changed = true;
+    const reaction: AitherTwinReaction = {
+      thought,
+      spoken_line: spokenLine,
+      expression,
+      model,
+      cns,
+      recalled_count: recalledCount,
+      nearby_cctv: nearbyCctv,
+      motion_clip: motionClip,
+      updated_at: updatedAt,
+    };
+
+    return {
+      ...pin,
+      lat,
+      lng,
+      mood,
+      thought,
+      spoken_line: spokenLine || undefined,
+      expression: expression || undefined,
+      model: model || undefined,
+      cns,
+      recalled_count: recalledCount,
+      nearby_cctv: nearbyCctv.length ? nearbyCctv : undefined,
+      reaction,
+      status_line: spokenLine || thought || pin.status_line,
+      exploring: true,
+    };
+  });
+
+  for (const [handle, rec] of byHandle.entries()) {
+    if (seen.has(handle)) continue;
+    const spawned = sanitizeAitherGeoPinRecord(rec);
+    if (spawned) {
+      next.push(spawned);
+      changed = true;
+    }
+  }
+
+  return changed ? next : pins;
+}
+
 /** Optimistically apply a freshly dropped twin onto the local pin array. */
 export function applyDroppedPinOptimistic(pins: AitherGeoPin[], dropped: AitherGeoPin): AitherGeoPin[] {
   const idx = pins.findIndex((p) => p.handle === dropped.handle);
@@ -631,6 +862,7 @@ export async function dropTwinAtLocation(params: {
   district?: string;
   elevation_m?: number | null;
   slope_deg?: number | null;
+  nearby_cctv?: AitherNearbyCctv[];
   returnOrigin?: string;
 }): Promise<DropTwinResult> {
   const handle = sanitizeHandle(params.handle) || 'aither';
@@ -658,6 +890,7 @@ export async function dropTwinAtLocation(params: {
     district_alert: 'nominal',
     elevation_m: params.elevation_m ?? null,
     slope_deg: params.slope_deg ?? null,
+    nearby_cctv: params.nearby_cctv?.length ? params.nearby_cctv : undefined,
     heading: 0,
     speed: 0,
     action: 'exploring',
@@ -703,6 +936,9 @@ export async function dropTwinAtLocation(params: {
           ...parsedTwin,
           elevation_m: parsedTwin.elevation_m ?? fallbackPin.elevation_m,
           slope_deg: parsedTwin.slope_deg ?? fallbackPin.slope_deg,
+          nearby_cctv: parsedTwin.nearby_cctv?.length
+            ? parsedTwin.nearby_cctv
+            : fallbackPin.nearby_cctv,
           trail:
             parsedTwin.trail && parsedTwin.trail.length
               ? parsedTwin.trail

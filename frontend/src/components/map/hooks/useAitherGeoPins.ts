@@ -17,6 +17,7 @@ import {
   AITHER_TWIN_DROPPED_EVENT,
   applyDroppedPinOptimistic,
   applyTwinPresenceUpdate,
+  applyTwinReactionUpdate,
   applyWorldPulseUpdate,
   pinsToGeoJSON,
   pinsToTrailsGeoJSON,
@@ -157,6 +158,21 @@ export function useAitherGeoPins(enabled: boolean): AitherGeoPinsState {
         es.addEventListener('twin.explore.drop', handlePresenceFrame);
         es.addEventListener('twin.explore.pose', handlePresenceFrame);
         es.addEventListener('twin.thought', handlePresenceFrame);
+
+        es.addEventListener('twin.reaction', (ev) => {
+          if (cancelled) return;
+          try {
+            const payload = JSON.parse((ev as MessageEvent<string>).data);
+            setStreamStatus('live');
+            setPins((prev) => {
+              const next = applyTwinReactionUpdate(prev, payload);
+              if (next.length !== prev.length) setAitherGeoPinsCount(next.length);
+              return next;
+            });
+          } catch {
+            /* ignore malformed frame */
+          }
+        });
 
         es.addEventListener('world_pulse', (ev) => {
           if (cancelled) return;

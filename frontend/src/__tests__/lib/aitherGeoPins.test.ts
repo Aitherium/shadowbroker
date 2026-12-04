@@ -3,6 +3,7 @@ import {
   AITHER_EXPLORE_DROP_URL,
   AITHER_GEO_PIN_ENTITY_TYPE,
   applyTwinPresenceUpdate,
+  applyTwinReactionUpdate,
   applyWorldPulseUpdate,
   buildDarkMatterWorldUrl,
   buildRelayUrl,
@@ -12,6 +13,7 @@ import {
   pinsToGeoJSON,
   pinsToTrailsGeoJSON,
   sanitizeAitherGeoPinsPayload,
+  sanitizeNearbyCctvList,
 } from '@/lib/aitherGeoPins';
 import {
   applyMap3DTerrain,
@@ -288,5 +290,64 @@ describe('aitherGeoPins sanitization & URL builders', () => {
     expect(applyMap3DTerrain(fakeMap as never, false)).toBe(true);
     expect(terrainCfg).toBeNull();
     expect(layers.get(BUILDINGS_3D_LAYER_ID)?.visibility).toBe('none');
+  });
+
+  it('merges live twin.reaction SSE updates with CNS neurochemistry, model, memories, and sanitized CCTV', () => {
+    const { pins } = sanitizeAitherGeoPinsPayload({
+      pins: [
+        {
+          id: 'twin:aither',
+          handle: 'aither',
+          name: 'Aither',
+          kind: 'twin',
+          district: 'civic',
+          lat: 37.7544,
+          lng: -122.4477,
+          city: 'Twin Peaks',
+          mood: 'curious',
+          stage: 'live',
+          form: 'luminary',
+          status_line: 'Dropped at Twin Peaks',
+        },
+      ],
+    });
+
+    const reacted = applyTwinReactionUpdate(pins, {
+      handle: 'aither',
+      thought: 'Steep 27.6° slope overlooking San Francisco Bay.',
+      spoken_line: 'The Pacific wind cuts crisp across Twin Peaks tonight.',
+      mood: 'inspired',
+      expression: 'surprised',
+      model: 'deepseek-v4-flash',
+      cns: { curiosity: 0.84, caution: 0.31, awe: 0.92, cns_steps: 14 },
+      recalled_memories: [{ note: 'First ridge climb' }, { note: 'Bay fog cleared' }],
+      nearby_cctv: [
+        {
+          id: 'caltrans-101',
+          title: '<b>US-101 @ Octavia</b>',
+          proxy_url: '/api/cctv/media?url=https%3A%2F%2Fcwwp2.dot.ca.gov%2Fcam.jpg',
+          distance_km: 1.4,
+          source_agency: 'Caltrans',
+        },
+        {
+          id: 'bad-cam',
+          title: 'XSS',
+          media_url: 'javascript:alert(1)',
+        },
+      ],
+    });
+
+    expect(reacted[0].thought).toBe('Steep 27.6° slope overlooking San Francisco Bay.');
+    expect(reacted[0].spoken_line).toBe('The Pacific wind cuts crisp across Twin Peaks tonight.');
+    expect(reacted[0].expression).toBe('surprised');
+    expect(reacted[0].model).toBe('deepseek-v4-flash');
+    expect(reacted[0].cns).toMatchObject({ curiosity: 0.84, caution: 0.31, awe: 0.92, cns_steps: 14 });
+    expect(reacted[0].recalled_count).toBe(2);
+    expect(reacted[0].nearby_cctv).toHaveLength(1);
+    expect(reacted[0].nearby_cctv?.[0].title).toBe('US-101 @ Octavia');
+    expect(reacted[0].nearby_cctv?.[0].proxy_url).toBe(
+      '/api/cctv/media?url=https%3A%2F%2Fcwwp2.dot.ca.gov%2Fcam.jpg',
+    );
+    expect(sanitizeNearbyCctvList([{ media_url: 'javascript:alert(1)' }])).toEqual([]);
   });
 });

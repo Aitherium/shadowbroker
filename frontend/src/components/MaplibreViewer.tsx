@@ -210,7 +210,9 @@ import {
   DROPPABLE_TWINS,
   districtColor,
   dropTwinAtLocation,
+  sanitizeNearbyCctvList,
   type AitherGeoPin,
+  type AitherNearbyCctv,
 } from '@/lib/aitherGeoPins';
 import { useCivicBoundaries } from '@/components/map/hooks/useCivicBoundaries';
 import CivicBoundaryLayers, { civicBoundaryInteractiveIds } from '@/components/map/CivicBoundaryLayers';
@@ -1366,23 +1368,26 @@ const MaplibreViewer = ({
         let city: string | undefined;
         let elevation_m: number | null = null;
         let slope_deg: number | null = null;
+        let nearby_cctv: AitherNearbyCctv[] = [];
 
-        // Best-effort fast Ground-Truth enrichment (real elevation, slope, street/city)
+        // Best-effort fast Ground-Truth enrichment (real elevation, slope, street/city, nearest CCTV)
         const controller = new AbortController();
         const timer = window.setTimeout(() => controller.abort(), 2500);
         try {
           const gtRes = await fetch(
-            `${API_BASE}/api/ground-truth?lat=${encodeURIComponent(lat.toFixed(6))}&lng=${encodeURIComponent(lng.toFixed(6))}&cctv_limit=1`,
+            `${API_BASE}/api/ground-truth?lat=${encodeURIComponent(lat.toFixed(6))}&lng=${encodeURIComponent(lng.toFixed(6))}&cctv_limit=2`,
             { signal: controller.signal, headers: { Accept: 'application/json' } },
           );
           if (gtRes.ok) {
             const gt = (await gtRes.json()) as {
               place?: { place_name?: string; city?: string; display_name?: string };
               terrain?: { elevation_m?: number | null; slope_deg?: number | null };
+              cctv?: unknown;
             };
             city = gt.place?.place_name || gt.place?.city || undefined;
             if (typeof gt.terrain?.elevation_m === 'number') elevation_m = gt.terrain.elevation_m;
             if (typeof gt.terrain?.slope_deg === 'number') slope_deg = gt.terrain.slope_deg;
+            nearby_cctv = sanitizeNearbyCctvList(gt.cctv);
           }
         } catch {
           /* proceed fail-soft if ground-truth is slow */
@@ -1397,6 +1402,7 @@ const MaplibreViewer = ({
           city,
           elevation_m,
           slope_deg,
+          nearby_cctv,
           returnOrigin: typeof window !== 'undefined' ? window.location.origin : undefined,
         });
 
@@ -6040,6 +6046,7 @@ const MaplibreViewer = ({
                   pin={livePin}
                   streamStatus={aitherGeoPins.streamStatus}
                   following={followedTwinHandle === livePin.handle}
+                  enableCctvLookup={true}
                   onToggleFollow={(handle) =>
                     setFollowedTwinHandle((prev) => (prev === handle ? null : handle))
                   }

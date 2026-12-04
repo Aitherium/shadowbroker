@@ -18,7 +18,17 @@
 
 import React, { useEffect, useState } from 'react';
 import { Layer, Marker, Source } from 'react-map-gl/maplibre';
-import { Compass, Crosshair, ExternalLink, MessageSquare, Mountain, Sparkles } from 'lucide-react';
+import {
+  Brain,
+  Camera,
+  Compass,
+  Crosshair,
+  ExternalLink,
+  MessageSquare,
+  Mountain,
+  Sparkles,
+} from 'lucide-react';
+import { API_BASE } from '@/lib/api';
 import {
   AITHER_GEO_PIN_ENTITY_TYPE,
   buildDarkMatterWorldUrl,
@@ -28,7 +38,9 @@ import {
   moodColor,
   pinMonogram,
   sanitizeAitherText,
+  sanitizeNearbyCctvList,
   type AitherGeoPin,
+  type AitherNearbyCctv,
 } from '@/lib/aitherGeoPins';
 import type { AitherGeoPinsState } from '@/components/map/hooks/useAitherGeoPins';
 
@@ -163,13 +175,24 @@ export default function AitherGeoPinsLayer({
           pin.heading !== null &&
           pin.heading !== undefined &&
           (pin.exploring || (pin.speed ?? 0) > 0.05 || (pin.trail?.length ?? 0) > 1);
+        const hasReaction = Boolean(
+          pin.reaction?.spoken_line ||
+            pin.reaction?.thought ||
+            pin.spoken_line ||
+            pin.thought,
+        );
         const livePill =
+          pin.reaction?.spoken_line ||
+          pin.reaction?.thought ||
+          pin.spoken_line ||
           pin.thought ||
           (pin.exploring
             ? pin.action && pin.status_line
               ? `${pin.action} · ${pin.status_line}`
               : pin.status_line || pin.action || ''
             : '');
+        const showThoughtBubble =
+          Boolean(livePill) && (hasReaction ? zoom >= 3 || isSelected || isFollowed : zoom >= 6 || isSelected || isFollowed);
 
         return (
           <Marker
@@ -177,7 +200,7 @@ export default function AitherGeoPinsLayer({
             longitude={pin.lng}
             latitude={pin.lat}
             anchor="center"
-            style={{ zIndex: isSelected || isFollowed ? 125 : isSpace ? 96 : 100 }}
+            style={{ zIndex: isSelected || isFollowed ? 125 : hasReaction ? 112 : isSpace ? 96 : 100 }}
             onClick={(e) => {
               e.originalEvent.stopPropagation();
               onSelectPin(pin);
@@ -190,18 +213,36 @@ export default function AitherGeoPinsLayer({
               title={`${pin.name} (@${pin.handle}) · ${pin.mood}${pin.city ? ` · ${pin.city}` : ''}`}
               className="group relative flex flex-col items-center cursor-pointer focus:outline-none select-none"
             >
-              {/* Floating live thought / action pill for active exploring twins */}
-              {livePill && (zoom >= 6 || isSelected || isFollowed) && (
+              {/* Floating live situated Thought Bubble for actively reacting / exploring twins */}
+              {showThoughtBubble && (
                 <span
                   data-testid={`aither-geo-pin-thought-${pin.handle}`}
-                  className="mb-1 max-w-[150px] truncate px-1.5 py-0.5 rounded font-mono text-[8.5px] tracking-wide text-zinc-100"
+                  className="relative mb-1.5 max-w-[186px] px-2 py-1 rounded-md font-sans text-[9.5px] leading-tight text-zinc-100 text-left"
                   style={{
-                    backgroundColor: 'rgba(7, 8, 11, 0.92)',
-                    border: `1px solid ${accent}66`,
-                    boxShadow: '0 4px 12px rgba(0,0,0,0.75)',
+                    backgroundColor: 'rgba(7, 8, 11, 0.94)',
+                    border: `1px solid ${accent}88`,
+                    boxShadow: `0 6px 16px rgba(0,0,0,0.85), 0 0 10px ${accent}22`,
                   }}
                 >
-                  {livePill}
+                  <span className="flex items-center gap-1 font-mono text-[7.5px] uppercase tracking-wider text-zinc-400 mb-0.5">
+                    <span
+                      className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{ backgroundColor: moodDot }}
+                    />
+                    <span className="truncate">
+                      {pin.expression || pin.reaction?.expression || pin.action || pin.mood}
+                    </span>
+                  </span>
+                  <span className="block line-clamp-2">{livePill}</span>
+                  <span
+                    aria-hidden="true"
+                    className="absolute left-1/2 -bottom-[4px] -translate-x-1/2 w-2 h-2 rotate-45"
+                    style={{
+                      backgroundColor: 'rgba(7, 8, 11, 0.94)',
+                      borderRight: `1px solid ${accent}88`,
+                      borderBottom: `1px solid ${accent}88`,
+                    }}
+                  />
                 </span>
               )}
 
@@ -296,6 +337,7 @@ export interface AitherGeoPinPopupBodyProps {
   pin: AitherGeoPin;
   streamStatus?: AitherGeoPinsState['streamStatus'];
   following?: boolean;
+  enableCctvLookup?: boolean;
   onToggleFollow?: (handle: string) => void;
   onClose?: () => void;
   onEnterDarkMatter?: (pin: AitherGeoPin, url: string) => void;
@@ -305,6 +347,7 @@ export function AitherGeoPinPopupBody({
   pin,
   streamStatus,
   following = false,
+  enableCctvLookup = false,
   onToggleFollow,
   onClose,
   onEnterDarkMatter,
@@ -320,6 +363,62 @@ export function AitherGeoPinPopupBody({
   const relayUrl = buildRelayUrl(pin);
   const monogram = pinMonogram(pin);
   const isSpace = pin.kind === 'space';
+
+  const pinCctv = pin.reaction?.nearby_cctv?.length
+    ? pin.reaction.nearby_cctv
+    : pin.nearby_cctv ?? [];
+  const [fetchedCctv, setFetchedCctv] = useState<AitherNearbyCctv[]>([]);
+  const [cctvImgFailed, setCctvImgFailed] = useState(false);
+
+  const primaryCctv = pinCctv[0] ?? fetchedCctv[0] ?? null;
+  const primaryCctvSrc = primaryCctv
+    ? primaryCctv.proxy_url.startsWith('/api/')
+      ? `${API_BASE}${primaryCctv.proxy_url}`
+      : primaryCctv.proxy_url
+    : '';
+
+  useEffect(() => {
+    setCctvImgFailed(false);
+  }, [primaryCctvSrc]);
+
+  // Lazy fail-soft nearest CCTV lookup on popup open when not already hydrated by drop/reaction
+  useEffect(() => {
+    if (!enableCctvLookup || pinCctv.length > 0 || isSpace) return;
+    if (!Number.isFinite(pin.lat) || !Number.isFinite(pin.lng)) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 3000);
+    fetch(
+      `${API_BASE}/api/ground-truth?lat=${encodeURIComponent(pin.lat.toFixed(5))}&lng=${encodeURIComponent(pin.lng.toFixed(5))}&cctv_limit=1`,
+      { signal: controller.signal, headers: { Accept: 'application/json' } },
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((gt) => {
+        if (cancelled || !gt || typeof gt !== 'object') return;
+        const cams = sanitizeNearbyCctvList((gt as { cctv?: unknown }).cctv);
+        if (cams.length) setFetchedCctv(cams);
+      })
+      .catch(() => {
+        /* fail-soft */
+      })
+      .finally(() => {
+        window.clearTimeout(timer);
+      });
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [enableCctvLookup, pinCctv.length, isSpace, pin.lat, pin.lng]);
+
+  const reactionThought = pin.reaction?.thought || pin.thought || '';
+  const reactionSpoken = pin.reaction?.spoken_line || pin.spoken_line || '';
+  const reactionModel = pin.reaction?.model || pin.model || '';
+  const reactionExpression = pin.reaction?.expression || pin.expression || '';
+  const reactionCns = pin.reaction?.cns ?? pin.cns ?? null;
+  const recalledCount = pin.reaction?.recalled_count ?? pin.recalled_count ?? 0;
+  const hasReactionCard = Boolean(reactionThought || reactionSpoken || reactionCns || reactionModel);
+  const isFallbackModel = /fallback|timeout|offline/i.test(reactionModel);
 
   const handleEnterClick = () => {
     if (typeof window !== 'undefined' && window.parent && window.parent !== window) {
@@ -419,11 +518,93 @@ export function AitherGeoPinPopupBody({
         )}
       </div>
 
-      {/* Location & status */}
-      {(pin.thought || pin.status_line) && (
-        <p className="text-[11px] leading-snug text-zinc-200 mb-2 font-sans">
-          {pin.thought || pin.status_line}
-        </p>
+      {/* Live Situated Mind & CNS Neurochemistry (from twin.reaction SSE) */}
+      {hasReactionCard ? (
+        <div
+          data-testid="aither-reaction-panel"
+          className="mb-2 rounded bg-[#0C0E13] border px-2 py-1.5 space-y-1.5"
+          style={{ borderColor: `${accent}44` }}
+        >
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="inline-flex items-center gap-1 text-[8.5px] font-bold tracking-[0.14em] uppercase text-cyan-300">
+              <Brain size={10} />
+              <span>LIVE MIND</span>
+              {reactionExpression && (
+                <span className="px-1 py-[0.5px] rounded bg-white/[0.06] text-zinc-200 font-normal">
+                  {reactionExpression}
+                </span>
+              )}
+            </span>
+            <div className="flex items-center gap-1 min-w-0">
+              {recalledCount > 0 && (
+                <span className="px-1 py-[0.5px] rounded bg-indigo-500/20 border border-indigo-400/40 text-[8px] text-indigo-200 shrink-0">
+                  {recalledCount} mem
+                </span>
+              )}
+              {reactionModel && (
+                <span
+                  data-testid="aither-reaction-model"
+                  title={`Model: ${reactionModel}`}
+                  className={`px-1 py-[0.5px] rounded text-[8px] truncate max-w-[125px] border ${
+                    isFallbackModel
+                      ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                      : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                  }`}
+                >
+                  {reactionModel}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {reactionSpoken && (
+            <p className="text-[11px] leading-snug text-white font-sans">
+              “{reactionSpoken}”
+            </p>
+          )}
+          {reactionThought && reactionThought !== reactionSpoken && (
+            <p className="text-[10px] leading-snug text-zinc-300 font-sans italic">
+              {reactionThought}
+            </p>
+          )}
+
+          {reactionCns && (
+            <div data-testid="aither-cns-pills" className="grid grid-cols-3 gap-1 pt-0.5">
+              {(
+                [
+                  ['Curiosity', reactionCns.curiosity, '#22d3ee'],
+                  ['Awe', reactionCns.awe, '#a78bfa'],
+                  ['Caution', reactionCns.caution, '#f59e0b'],
+                ] as const
+              ).map(([label, val, color]) => {
+                const pct = Math.round(Math.max(0, Math.min(1, val)) * 100);
+                return (
+                  <div
+                    key={label}
+                    className="rounded bg-[#07080B] border border-white/[0.08] px-1.5 py-1"
+                  >
+                    <div className="flex items-center justify-between text-[8px] uppercase tracking-wider">
+                      <span className="text-zinc-400">{label}</span>
+                      <span className="text-zinc-100 tabular-nums font-bold">{pct}%</span>
+                    </div>
+                    <div className="mt-1 h-[3px] w-full rounded-full bg-white/[0.08] overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{ width: `${pct}%`, backgroundColor: color }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        pin.status_line && (
+          <p className="text-[11px] leading-snug text-zinc-200 mb-2 font-sans">
+            {pin.status_line}
+          </p>
+        )
       )}
 
       <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[10px] text-zinc-400 bg-[#0C0E13] border border-white/[0.08] rounded px-2 py-1.5 mb-2">
@@ -476,6 +657,38 @@ export function AitherGeoPinPopupBody({
               {Math.round(pin.heading)}°
               {pin.speed != null && pin.speed > 0 ? ` · ${pin.speed.toFixed(1)}m/s` : ''}
             </span>
+          )}
+        </div>
+      )}
+
+      {/* Nearest Live ShadowBroker CCTV Preview */}
+      {primaryCctv && (
+        <div
+          data-testid="aither-nearby-cctv"
+          className="mb-2 rounded overflow-hidden bg-[#0C0E13] border border-white/[0.12]"
+        >
+          <div className="flex items-center justify-between gap-1.5 px-2 py-1 border-b border-white/[0.08] text-[8.5px] uppercase tracking-wider">
+            <span className="inline-flex items-center gap-1 text-emerald-300 font-bold truncate">
+              <Camera size={10} className="shrink-0" />
+              <span className="truncate">{primaryCctv.title}</span>
+            </span>
+            <span className="text-zinc-400 shrink-0 tabular-nums">
+              {primaryCctv.distance_km != null ? `${primaryCctv.distance_km.toFixed(1)}km` : 'CCTV'}
+            </span>
+          </div>
+          {!cctvImgFailed ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={primaryCctvSrc}
+              alt={primaryCctv.title}
+              loading="lazy"
+              onError={() => setCctvImgFailed(true)}
+              className="w-full h-[86px] object-cover bg-black block"
+            />
+          ) : (
+            <div className="px-2 py-2 text-[9px] text-zinc-400">
+              Live CCTV feed standby{primaryCctv.source_agency ? ` · ${primaryCctv.source_agency}` : ''}
+            </div>
           )}
         </div>
       )}
