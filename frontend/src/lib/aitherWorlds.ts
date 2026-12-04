@@ -67,7 +67,7 @@ export interface OwnerPrivatePin {
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
 
 export type WorldsProxyResolution =
-  | { ok: true; upstreamPath: string; method: 'GET' | 'POST' }
+  | { ok: true; upstreamPath: string; method: 'GET' | 'POST' | 'PATCH' }
   | { ok: false; status: number; detail: string };
 
 /** Strictly validate method + path segments for `/api/aither-worlds/[...path]`. */
@@ -86,6 +86,20 @@ export function resolveAitherWorldsProxyRequest(
   if (parts.length === 1 && parts[0] === 'create') {
     if (upper !== 'POST') return { ok: false, status: 405, detail: 'Method not allowed' };
     return { ok: true, upstreamPath: '/create', method: 'POST' };
+  }
+
+  if (parts.length === 2 && parts[0] === 'private-twin' && parts[1] === 'drop') {
+    if (upper !== 'POST') return { ok: false, status: 405, detail: 'Method not allowed' };
+    return { ok: true, upstreamPath: '/private-twin/drop', method: 'POST' };
+  }
+
+  if (parts.length === 2 && parts[1] === 'location') {
+    if (upper !== 'PATCH') return { ok: false, status: 405, detail: 'Method not allowed' };
+    const slug = parts[0].toLowerCase();
+    if (!SLUG_RE.test(slug)) {
+      return { ok: false, status: 400, detail: 'Invalid world slug' };
+    }
+    return { ok: true, upstreamPath: `/${encodeURIComponent(slug)}/location`, method: 'PATCH' };
   }
 
   if (parts.length === 2 && (parts[1] === 'invite' || parts[1] === 'link-openaw')) {

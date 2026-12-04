@@ -25,7 +25,7 @@ import {
 } from '@/components/map/styles/mapStyles';
 import { useBasemapConfig } from '@/hooks/useBasemapConfig';
 import maplibregl from 'maplibre-gl';
-import { AlertTriangle, Radio, Activity, Play, Satellite, ExternalLink, Info, Crosshair, Compass, Flag, Send, Users, X } from 'lucide-react';
+import { AlertTriangle, Radio, Activity, Play, Satellite, ExternalLink, Info, Crosshair, Compass, Flag, PictureInPicture2, Send, Users, X } from 'lucide-react';
 import WikiImage from '@/components/WikiImage';
 import FishingDestinationRoute from '@/components/map/FishingDestinationRoute';
 import { useTheme } from '@/lib/ThemeContext';
@@ -213,10 +213,12 @@ import {
   sanitizeNearbyCctvList,
   sanitizeNearbyPoiList,
   sendTwinCommand,
+  type AitherActiveCommand,
   type AitherGeoPin,
   type AitherNearbyCctv,
   type AitherNearbyPoi,
 } from '@/lib/aitherGeoPins';
+import DarkMatterPipPanel from '@/components/map/DarkMatterPipPanel';
 import { useOwnerPrivateWorlds } from '@/components/map/hooks/useOwnerPrivateWorlds';
 import OwnerPrivateWorldsLayer, {
   OwnerPrivateWorldPopupBody,
@@ -466,6 +468,9 @@ const MaplibreViewer = ({
   onAgentDropHandleChange,
   onAgentDropCancelled,
   onAgentDropped,
+  worldPickMode,
+  onWorldCoordsPicked,
+  onWorldPickCancelled,
 }: Omit<MaplibreViewerProps, 'data'>) => {
   const coreData = useDataKeys([
     'tracked_flights',
@@ -1335,11 +1340,25 @@ const MaplibreViewer = ({
   const ownerPrivateWorlds = useOwnerPrivateWorlds(!!activeLayers.aither_owner_private_worlds);
   const aitherDeepLinkFocusedRef = useRef(false);
   const [followedTwinHandle, setFollowedTwinHandle] = useState<string | null>(null);
+  const [pipTwinHandle, setPipTwinHandle] = useState<string | null>(null);
+  const [lastPipCommand, setLastPipCommand] = useState<{
+    handle: string;
+    command: AitherActiveCommand;
+    nonce: number;
+  } | null>(null);
   const [followCmdInput, setFollowCmdInput] = useState('');
   const [followCmdSending, setFollowCmdSending] = useState(false);
   const lastFollowedCoordRef = useRef<string | null>(null);
   const [rightClickMenu, setRightClickMenu] = useState<{ lat: number; lng: number } | null>(null);
   const [droppingTwin, setDroppingTwin] = useState(false);
+
+  const handleCommandDispatched = useCallback(
+    (handle: string, command: AitherActiveCommand) => {
+      aitherGeoPins.applyLocalCommand(handle, command);
+      setLastPipCommand({ handle, command, nonce: Date.now() });
+    },
+    [aitherGeoPins],
+  );
 
   const handleSelectOwnerPrivatePin = useCallback(
     (pin: OwnerPrivatePin) => {
@@ -1373,10 +1392,10 @@ const MaplibreViewer = ({
         target_label: label,
       });
       if (res.command) {
-        aitherGeoPins.applyLocalCommand(handle, res.command);
+        handleCommandDispatched(handle, res.command);
       }
     },
-    [aitherGeoPins],
+    [handleCommandDispatched],
   );
 
   const executeRendezvousTwins = useCallback(
@@ -1394,25 +1413,26 @@ const MaplibreViewer = ({
             target_label: label,
           });
           if (res.command) {
-            aitherGeoPins.applyLocalCommand(handle, res.command);
+            handleCommandDispatched(handle, res.command);
           }
         }),
       );
     },
-    [aitherGeoPins],
+    [handleCommandDispatched],
   );
 
-  // Cancel Drop Agent crosshair mode on Escape
+  // Cancel Drop Agent or World Map-Pick crosshair mode on Escape
   useEffect(() => {
-    if (!agentDropMode) return;
+    if (!agentDropMode && !worldPickMode) return;
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
-        onAgentDropCancelled?.();
+        if (worldPickMode) onWorldPickCancelled?.();
+        if (agentDropMode) onAgentDropCancelled?.();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [agentDropMode, onAgentDropCancelled]);
+  }, [agentDropMode, worldPickMode, onAgentDropCancelled, onWorldPickCancelled]);
 
   // Camera-lock follow mode for moving exploring twins
   useEffect(() => {
@@ -2245,8 +2265,54 @@ const MaplibreViewer = ({
   return (
     <div
       className={`relative h-full w-full z-0 isolate ${selectedEntity && ['region_dossier', 'gdelt', 'liveuamap', 'news', 'telegram_osint', 'gt_risk'].includes(selectedEntity.type) ? 'map-focus-active' : ''}`}
-      style={pinPlacementMode || sarAoiDropMode || agentDropMode ? { cursor: 'crosshair' } : undefined}
+      style={
+        pinPlacementMode || sarAoiDropMode || agentDropMode || worldPickMode
+          ? { cursor: 'crosshair' }
+          : undefined
+      }
     >
+      {/* Coordinate-pick banner for owner-only My Worlds / Drop Private Twin */}
+      {worldPickMode && (
+        <div
+          data-testid="world-map-pick-banner"
+          className="absolute top-16 left-1/2 -translate-x-1/2 z-[265] flex items-center gap-2 px-3 py-1.5 rounded border border-violet-400/70 bg-[#07080B]/95 backdrop-blur-md shadow-[0_8px_28px_rgba(0,0,0,0.85)] font-mono"
+        >
+          <Crosshair className="w-3.5 h-3.5 text-violet-300 animate-pulse" />
+          <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-violet-200">
+            CLICK EARTH TO PIN PRIVATE WORLD / TWIN
+          </span>
+          <button
+            type="button"
+            onClick={() => onWorldPickCancelled?.()}
+            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] uppercase text-zinc-400 hover:text-white border border-white/15 cursor-pointer"
+          >
+            <X className="w-3 h-3" />
+            ESC
+          </button>
+        </div>
+      )}
+
+      {/* Arrival toast notification when a twin completes a mission */}
+      {aitherGeoPins.arrivalNotice && (
+        <div
+          data-testid="aither-arrival-toast"
+          className="absolute top-28 left-1/2 -translate-x-1/2 z-[265] flex items-center gap-2 px-3 py-1.5 rounded border border-emerald-400/65 bg-[#07080B]/95 backdrop-blur-md shadow-[0_8px_28px_rgba(0,0,0,0.85)] font-mono text-[10px] text-emerald-200"
+        >
+          <Flag className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          <span>
+            <strong>@{aitherGeoPins.arrivalNotice.handle}</strong> arrived at{' '}
+            {aitherGeoPins.arrivalNotice.label}
+          </span>
+          <button
+            type="button"
+            onClick={aitherGeoPins.dismissArrivalNotice}
+            aria-label="Dismiss arrival notice"
+            className="text-zinc-400 hover:text-white cursor-pointer"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      )}
       {/* Floating Drop-Agent twin picker crosshair banner */}
       {agentDropMode && (
         <div
@@ -2353,7 +2419,7 @@ const MaplibreViewer = ({
                   void sendTwinCommand({ handle: followedPin.handle, instruction: clean })
                     .then((res) => {
                       if (res.command) {
-                        aitherGeoPins.applyLocalCommand(followedPin.handle, res.command);
+                        handleCommandDispatched(followedPin.handle, res.command);
                         setFollowCmdInput('');
                       }
                     })
@@ -2379,6 +2445,23 @@ const MaplibreViewer = ({
                   <Send className="w-3 h-3" />
                 </button>
               </form>
+
+              <button
+                type="button"
+                data-testid="follow-hud-pip-btn"
+                onClick={() =>
+                  setPipTwinHandle((cur) => (cur === followedPin.handle ? null : followedPin.handle))
+                }
+                title="Toggle live 3D Agent Cam PiP"
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider border cursor-pointer transition-colors ${
+                  pipTwinHandle === followedPin.handle
+                    ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100'
+                    : 'bg-[#0C0E13] border-white/15 text-zinc-200 hover:border-cyan-400/60'
+                }`}
+              >
+                <PictureInPicture2 className="w-3 h-3" />
+                <span>3D PiP</span>
+              </button>
 
               <button
                 type="button"
@@ -2438,6 +2521,11 @@ const MaplibreViewer = ({
         onClick={(e) => {
           if (rightClickMenu) {
             setRightClickMenu(null);
+          }
+          // Owner-only My Worlds coordinate picker
+          if (worldPickMode) {
+            onWorldCoordsPicked?.({ lat: e.lngLat.lat, lng: e.lngLat.lng });
+            return;
           }
           // Agent drop mode: teleport chosen digital twin to exact Earth lat/lng
           if (agentDropMode) {
@@ -6297,11 +6385,16 @@ const MaplibreViewer = ({
                   pin={livePin}
                   streamStatus={aitherGeoPins.streamStatus}
                   following={followedTwinHandle === livePin.handle}
+                  pipOpen={pipTwinHandle === livePin.handle}
                   enableCctvLookup={true}
                   onToggleFollow={(handle) =>
                     setFollowedTwinHandle((prev) => (prev === handle ? null : handle))
                   }
-                  onCommandSent={aitherGeoPins.applyLocalCommand}
+                  onOpenPip={(p) =>
+                    setPipTwinHandle((cur) => (cur === p.handle ? null : p.handle))
+                  }
+                  onCommandSent={handleCommandDispatched}
+                  onCommandCancelled={aitherGeoPins.applyLocalCancelCommand}
                   onClose={close}
                 />
               </Popup>
@@ -7445,6 +7538,22 @@ const MaplibreViewer = ({
             </div>
           </Marker>
         )}
+
+        {/* Inline docked live 3D DarkMatter Agent Cam PiP */}
+        {pipTwinHandle &&
+          (() => {
+            const pipPin = aitherGeoPins.pins.find((p) => p.handle === pipTwinHandle);
+            if (!pipPin) return null;
+            return (
+              <DarkMatterPipPanel
+                pin={pipPin}
+                lastCommand={lastPipCommand}
+                onPoseFromPip={aitherGeoPins.applyPipPose}
+                onReactionFromPip={aitherGeoPins.applyPipReaction}
+                onClose={() => setPipTwinHandle(null)}
+              />
+            );
+          })()}
 
         {/* SENTINEL-2 IMAGERY — fullscreen overlay modal */}
         {selectedEntity?.type === 'region_dossier' &&

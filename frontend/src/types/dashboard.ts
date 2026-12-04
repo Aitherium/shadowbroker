@@ -1473,4 +1473,8 @@ export interface MaplibreViewerProps {
   onAgentDropHandleChange?: (handle: string) => void;
   onAgentDropCancelled?: () => void;
   onAgentDropped?: (pin: import('@/lib/aitherGeoPins').AitherGeoPin, townUrl: string) => void;
+  /** Crosshair coordinate-pick mode for My Worlds (Create World / Pin World / Drop Private Twin). */
+  worldPickMode?: boolean;
+  onWorldCoordsPicked?: (coords: { lat: number; lng: number }) => void;
+  onWorldPickCancelled?: () => void;
 }

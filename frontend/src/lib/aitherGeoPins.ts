@@ -81,6 +81,15 @@ export interface AitherActiveCommand {
   target_lat: number | null;
   target_lng: number | null;
   target_label: string;
+  status?: 'active' | 'arrived' | 'cancelled' | 'geocode_failed';
+  ts?: string | null;
+}
+
+export interface AitherTwinDialogue {
+  from_handle: string;
+  to_handle: string;
+  line: string;
+  thought?: string;
   ts?: string | null;
 }
 
@@ -89,6 +98,8 @@ export interface AitherTwinReaction {
   spoken_line: string;
   expression: string;
   model: string;
+  vision_caption?: string;
+  vision_model?: string;
   cns: AitherCnsNeurochemistry | null;
   recalled_count: number;
   nearby_cctv: AitherNearbyCctv[];
@@ -122,11 +133,15 @@ export interface AitherGeoPin {
   spoken_line?: string;
   expression?: string;
   model?: string;
+  vision_caption?: string;
+  vision_model?: string;
   cns?: AitherCnsNeurochemistry | null;
   recalled_count?: number;
   nearby_cctv?: AitherNearbyCctv[];
   nearby_pois?: AitherNearbyPoi[];
   active_command?: AitherActiveCommand | null;
+  command_history?: AitherActiveCommand[];
+  last_dialogue?: AitherTwinDialogue | null;
   reaction?: AitherTwinReaction | null;
   trail?: [number, number][];
   exploring?: boolean;
@@ -274,7 +289,7 @@ export function buildShadowBrokerReturnUrl(
  */
 export function buildDarkMatterWorldUrl(
   pin: Pick<AitherGeoPin, 'handle' | 'lat' | 'lng' | 'city' | 'district' | 'darkmatter_url'>,
-  options?: { returnOrigin?: string; baseUrl?: string; explore?: boolean },
+  options?: { returnOrigin?: string; baseUrl?: string; explore?: boolean; embed?: boolean },
 ): string {
   let base = options?.baseUrl || AITHER_DARKMATTER_TOWN_BASE;
 
@@ -310,6 +325,7 @@ export function buildDarkMatterWorldUrl(
   if (pin.city) url.searchParams.set('city', pin.city);
   if (pin.district) url.searchParams.set('district', pin.district);
   if (options?.explore) url.searchParams.set('explore', '1');
+  if (options?.embed) url.searchParams.set('embed', '1');
   url.searchParams.set('return', buildShadowBrokerReturnUrl(pin, options?.returnOrigin));
   return url.toString();
 }
@@ -433,6 +449,11 @@ export function sanitizeActiveCommand(raw: unknown): AitherActiveCommand | null 
   if (!instruction && (targetLat === null || targetLng === null)) return null;
   const commandId =
     sanitizeAitherText(r.command_id || r.id, 64) || `cmd-${Date.now().toString(36)}`;
+  const rawStatus = sanitizeAitherText(r.status, 24).toLowerCase();
+  const status: AitherActiveCommand['status'] =
+    rawStatus === 'arrived' || rawStatus === 'cancelled' || rawStatus === 'geocode_failed'
+      ? rawStatus
+      : 'active';
   const ts = typeof r.ts === 'string' ? sanitizeAitherText(r.ts, 48) : null;
   return {
     command_id: commandId,
@@ -440,8 +461,20 @@ export function sanitizeActiveCommand(raw: unknown): AitherActiveCommand | null 
     target_lat: targetLat !== null && targetLng !== null ? targetLat : null,
     target_lng: targetLat !== null && targetLng !== null ? targetLng : null,
     target_label: targetLabel,
+    status,
     ts,
   };
+}
+
+export function sanitizeCommandHistory(raw: unknown): AitherActiveCommand[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AitherActiveCommand[] = [];
+  for (const item of raw) {
+    const cmd = sanitizeActiveCommand(item);
+    if (cmd) out.push(cmd);
+    if (out.length >= 6) break;
+  }
+  return out;
 }
 
 /** Sanitize nearby named POIs / landmarks returned by `/api/ground-truth`. */
@@ -503,6 +536,8 @@ export function sanitizeAitherGeoPinRecord(raw: unknown): AitherGeoPin | null {
   const spokenLine = sanitizeAitherText(r.spoken_line, 220);
   const expression = sanitizeAitherText(r.expression, 32).toLowerCase();
   const model = sanitizeAitherText(r.model, 64);
+  const visionCaption = sanitizeAitherText(r.vision_caption, 220);
+  const visionModel = sanitizeAitherText(r.vision_model, 64);
   const cns = sanitizeCnsNeurochemistry(r.cns);
   const recalledCount =
     finiteNumOrNull(r.recalled_count, 0, 1000) ??
@@ -510,17 +545,20 @@ export function sanitizeAitherGeoPinRecord(raw: unknown): AitherGeoPin | null {
   const nearbyCctv = sanitizeNearbyCctvList(r.nearby_cctv);
   const nearbyPois = sanitizeNearbyPoiList(r.nearby_pois ?? r.pois);
   const activeCommand = sanitizeActiveCommand(r.active_command);
+  const commandHistory = sanitizeCommandHistory(r.command_history);
   const trail = sanitizeTrail(r.trail);
   const exploring = Boolean(
     r.exploring || action === 'walking' || action === 'exploring' || trail.length > 1 || activeCommand,
   );
-  const hasReaction = Boolean(thought || spokenLine || cns || model);
+  const hasReaction = Boolean(thought || spokenLine || cns || model || visionCaption);
   const reaction: AitherTwinReaction | null = hasReaction
     ? {
         thought,
         spoken_line: spokenLine,
         expression,
         model,
+        vision_caption: visionCaption || undefined,
+        vision_model: visionModel || undefined,
         cns,
         recalled_count: Math.round(recalledCount),
         nearby_cctv: nearbyCctv,
@@ -555,11 +593,14 @@ export function sanitizeAitherGeoPinRecord(raw: unknown): AitherGeoPin | null {
     spoken_line: spokenLine || undefined,
     expression: expression || undefined,
     model: model || undefined,
+    vision_caption: visionCaption || undefined,
+    vision_model: visionModel || undefined,
     cns,
     recalled_count: Math.round(recalledCount),
     nearby_cctv: nearbyCctv.length ? nearbyCctv : undefined,
     nearby_pois: nearbyPois.length ? nearbyPois : undefined,
     active_command: activeCommand,
+    command_history: commandHistory.length ? commandHistory : undefined,
     reaction,
     trail: trail.length ? trail : undefined,
     exploring,
@@ -777,6 +818,8 @@ export function applyTwinReactionUpdate(pins: AitherGeoPin[], rawEvent: unknown)
     const spokenLine = sanitizeAitherText(rec.spoken_line, 220) || pin.spoken_line || '';
     const expression = sanitizeAitherText(rec.expression, 32).toLowerCase() || pin.expression || '';
     const model = sanitizeAitherText(rec.model, 64) || pin.model || '';
+    const visionCaption = sanitizeAitherText(rec.vision_caption, 220) || pin.vision_caption || '';
+    const visionModel = sanitizeAitherText(rec.vision_model, 64) || pin.vision_model || '';
     const mood = sanitizeAitherText(rec.mood, 32).toLowerCase() || pin.mood;
     const motionClip = sanitizeAitherText(rec.motion_clip, 64) || pin.reaction?.motion_clip || undefined;
     const cns = sanitizeCnsNeurochemistry(rec.cns) ?? pin.cns ?? null;
@@ -812,6 +855,8 @@ export function applyTwinReactionUpdate(pins: AitherGeoPin[], rawEvent: unknown)
       spoken_line: spokenLine,
       expression,
       model,
+      vision_caption: visionCaption || undefined,
+      vision_model: visionModel || undefined,
       cns,
       recalled_count: recalledCount,
       nearby_cctv: nearbyCctv,
@@ -831,6 +876,8 @@ export function applyTwinReactionUpdate(pins: AitherGeoPin[], rawEvent: unknown)
       spoken_line: spokenLine || undefined,
       expression: expression || undefined,
       model: model || undefined,
+      vision_caption: visionCaption || undefined,
+      vision_model: visionModel || undefined,
       cns,
       recalled_count: recalledCount,
       nearby_cctv: nearbyCctv.length ? nearbyCctv : undefined,
@@ -935,23 +982,67 @@ export function pinsToGeoJSON(pins: AitherGeoPin[]): GeoJSON.FeatureCollection<G
   };
 }
 
-/** Merge live `twin.command` SSE events into pins, attaching `active_command` route targets. */
+function pushCommandHistory(
+  history: AitherActiveCommand[] | undefined,
+  entry: AitherActiveCommand | null,
+): AitherActiveCommand[] {
+  const prev = history ?? [];
+  if (!entry) return prev;
+  const deduped = prev.filter((item) => item.command_id !== entry.command_id);
+  return [entry, ...deduped].slice(0, 6);
+}
+
+/** Merge live `twin.command` SSE events into pins (active, arrived, cancelled). */
 export function applyTwinCommandUpdate(pins: AitherGeoPin[], rawEvent: unknown): AitherGeoPin[] {
   if (!rawEvent || typeof rawEvent !== 'object') return pins;
   const obj = rawEvent as Record<string, unknown>;
   const handle = sanitizeHandle(obj.handle);
   if (!handle) return pins;
 
+  const statusRaw = sanitizeAitherText(obj.status, 24).toLowerCase();
   const cmd = sanitizeActiveCommand(obj.active_command ?? obj.command ?? obj);
-  if (!cmd) return pins;
 
   let changed = false;
   const next = pins.map((pin) => {
     if (pin.handle !== handle) return pin;
+    if (statusRaw === 'cancelled' || statusRaw === 'canceled') {
+      changed = true;
+      const archived: AitherActiveCommand | null = pin.active_command
+        ? { ...pin.active_command, status: 'cancelled' }
+        : cmd
+          ? { ...cmd, status: 'cancelled' }
+          : null;
+      return {
+        ...pin,
+        active_command: null,
+        command_history: pushCommandHistory(pin.command_history, archived),
+        action: 'exploring',
+        status_line: 'Mission cancelled — resuming free exploration',
+      };
+    }
+    if (statusRaw === 'arrived') {
+      changed = true;
+      const archived: AitherActiveCommand | null =
+        cmd ?? pin.active_command
+          ? { ...(cmd ?? pin.active_command)!, status: 'arrived' }
+          : null;
+      const label = archived?.target_label || archived?.instruction || 'destination';
+      return {
+        ...pin,
+        active_command: null,
+        command_history: pushCommandHistory(pin.command_history, archived),
+        action: 'arrived',
+        status_line: `Arrived at ${label}`,
+        exploring: true,
+      };
+    }
+    if (!cmd) return pin;
     changed = true;
+    const activeCmd: AitherActiveCommand = { ...cmd, status: 'active' };
     return {
       ...pin,
-      active_command: cmd,
+      active_command: activeCmd,
+      command_history: pushCommandHistory(pin.command_history, activeCmd),
       action: pin.action || 'en-route',
       status_line: `Heading to ${cmd.target_label || cmd.instruction}`,
       exploring: true,
@@ -968,17 +1059,111 @@ export function applyLocalCommandOptimistic(
 ): AitherGeoPin[] {
   const cleanHandle = sanitizeHandle(handle);
   if (!cleanHandle) return pins;
+  const activeCmd: AitherActiveCommand = { ...command, status: 'active' };
   return pins.map((pin) =>
     pin.handle === cleanHandle
       ? {
           ...pin,
-          active_command: command,
+          active_command: activeCmd,
+          command_history: pushCommandHistory(pin.command_history, activeCmd),
           action: 'en-route',
           status_line: `Heading to ${command.target_label || command.instruction}`,
           exploring: true,
         }
       : pin,
   );
+}
+
+/** Optimistically cancel an active command on a local twin pin. */
+export function applyLocalCancelCommandOptimistic(
+  pins: AitherGeoPin[],
+  handle: string,
+): AitherGeoPin[] {
+  const cleanHandle = sanitizeHandle(handle);
+  if (!cleanHandle) return pins;
+  return pins.map((pin) => {
+    if (pin.handle !== cleanHandle) return pin;
+    const archived: AitherActiveCommand | null = pin.active_command
+      ? { ...pin.active_command, status: 'cancelled' }
+      : null;
+    return {
+      ...pin,
+      active_command: null,
+      command_history: pushCommandHistory(pin.command_history, archived),
+      action: 'exploring',
+      status_line: 'Mission cancelled — resuming free exploration',
+    };
+  });
+}
+
+/** Merge live `twin.dialogue` SSE peer exchanges onto speaker & listener pins. */
+export function applyTwinDialogueUpdate(pins: AitherGeoPin[], rawEvent: unknown): AitherGeoPin[] {
+  if (!rawEvent || typeof rawEvent !== 'object') return pins;
+  const obj = rawEvent as Record<string, unknown>;
+  const fromHandle = sanitizeHandle(obj.from_handle ?? obj.handle ?? obj.speaker);
+  const toHandle = sanitizeHandle(obj.to_handle ?? obj.peer ?? obj.target);
+  const line = sanitizeAitherText(obj.line ?? obj.spoken_line ?? obj.message, 220);
+  if (!fromHandle || !line) return pins;
+
+  const dialogue: AitherTwinDialogue = {
+    from_handle: fromHandle,
+    to_handle: toHandle || 'peer',
+    line,
+    thought: sanitizeAitherText(obj.thought, 180) || undefined,
+    ts: typeof obj.ts === 'string' ? sanitizeAitherText(obj.ts, 48) : new Date().toISOString(),
+  };
+
+  let changed = false;
+  const next = pins.map((pin) => {
+    if (pin.handle !== fromHandle) return pin;
+    changed = true;
+    return {
+      ...pin,
+      last_dialogue: dialogue,
+      spoken_line: line,
+      thought: dialogue.thought || pin.thought,
+      status_line: toHandle ? `@${fromHandle} → @${toHandle}: ${line}` : line,
+      exploring: true,
+    };
+  });
+  return changed ? next : pins;
+}
+
+/** Smoothly interpolate a twin's `(lat, lng, heading)` between SSE poses (shortest-arc angle). */
+export function interpolatePinPose(
+  from: { lat: number; lng: number; heading?: number | null },
+  to: { lat: number; lng: number; heading?: number | null },
+  alpha: number,
+): { lat: number; lng: number; heading: number | null } {
+  const t = Math.max(0, Math.min(1, alpha));
+  const lat = from.lat + (to.lat - from.lat) * t;
+  const lng = from.lng + (to.lng - from.lng) * t;
+  let heading: number | null = to.heading ?? from.heading ?? null;
+  if (typeof from.heading === 'number' && typeof to.heading === 'number') {
+    let delta = ((to.heading - from.heading + 540) % 360) - 180;
+    if (delta < -180) delta += 360;
+    heading = (((from.heading + delta * t) % 360) + 360) % 360;
+  }
+  return { lat, lng, heading };
+}
+
+/** Cancel an active mission via `DELETE https://api.aitherium.com/api/town/explore/{handle}/command`. */
+export async function cancelTwinCommand(
+  handle: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const cleanHandle = sanitizeHandle(handle);
+  if (!cleanHandle) return { ok: false, error: 'Invalid twin handle' };
+  const url = `${AITHER_EXPLORE_BASE_URL}/${encodeURIComponent(cleanHandle)}/command`;
+  try {
+    const res = await fetch(url, {
+      method: 'DELETE',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return { ok: false, error: `Cancel HTTP ${res.status}` };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Cancel network error' };
+  }
 }
 
 /** Convert active moving/dropped twin breadcrumb trails into a GeoJSON LineString collection. */

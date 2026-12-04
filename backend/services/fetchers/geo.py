@@ -37,8 +37,11 @@ def fetch_ships():
         "ships_military", "ships_cargo", "ships_civilian", "ships_passenger", "ships_tracked_yachts"
     ):
         return
-    from services.ais_stream import get_ais_vessels
+    from services.ais_stream import API_KEY as AIS_API_KEY, get_ais_vessels
     from services.carrier_tracker import get_carrier_positions
+    from services.fetchers.digitraffic_ais import fetch_digitraffic_ais_vessels
+
+    aishub_configured = bool(os.environ.get("AISHUB_USERNAME", "").strip())
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="ship_fetch") as executor:
         carrier_future = executor.submit(get_carrier_positions)
@@ -56,8 +59,17 @@ def fetch_ships():
             logger.error(f"AIS stream error (non-fatal): {e}")
             ais_vessels = []
 
+    public_ais_vessels = []
+    if not ais_vessels and not AIS_API_KEY and not aishub_configured:
+        try:
+            public_ais_vessels = fetch_digitraffic_ais_vessels()
+        except Exception as e:
+            logger.warning(f"Digitraffic public AIS error (non-fatal): {e}")
+            public_ais_vessels = []
+
     ships = list(carriers or [])
     ships.extend(ais_vessels or [])
+    ships.extend(public_ais_vessels or [])
 
     # Enrich ships with yacht alert data (tracked superyachts)
     from services.fetchers.yacht_alert import enrich_with_yacht_alert
@@ -70,7 +82,9 @@ def fetch_ships():
     for ship in ships:
         enrich_with_plan_vessel(ship)
 
-    logger.info(f"Ships: {len(carriers)} carriers + {len(ais_vessels)} AIS vessels")
+    logger.info(
+        f"Ships: {len(carriers)} carriers + {len(ais_vessels)} AIS stream + {len(public_ais_vessels)} Digitraffic public AIS vessels"
+    )
     with _data_lock:
         latest_data["ships"] = ships
     _mark_fresh("ships")

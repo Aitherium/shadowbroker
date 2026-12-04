@@ -11,7 +11,11 @@ import MarketsPanel from '@/components/MarketsPanel';
 import FilterPanel from '@/components/FilterPanel';
 import FindLocateBar from '@/components/FindLocateBar';
 import UniverseTravel from '@/components/UniverseTravel';
-import AitherWorldsDrawer, { AitherWorldsButton } from '@/components/AitherWorldsDrawer';
+import AitherWorldsDrawer, {
+  AitherWorldsButton,
+  type AitherWorldMapPickPurpose,
+  type AitherWorldPickedCoords,
+} from '@/components/AitherWorldsDrawer';
 import { AGENT_CHAT_DEFAULT_CLOSED, agentChatDefaultRect } from '@/lib/agentChat/panelDefaults';
 import TopRightControls from '@/components/TopRightControls';
 import TimelinePanel from '@/components/TimelinePanel';
@@ -159,6 +163,11 @@ function DashboardInner() {
   const [terrain3D, setTerrain3D] = useState(false);
   const [agentDropMode, setAgentDropMode] = useState(false);
   const [agentDropHandle, setAgentDropHandle] = useState('aither');
+  const [worldMapPickReq, setWorldMapPickReq] = useState<{
+    purpose: AitherWorldMapPickPurpose;
+    slug?: string;
+  } | null>(null);
+  const [pickedWorldCoords, setPickedWorldCoords] = useState<AitherWorldPickedCoords | null>(null);
   const [dockPrefsHydrated, setDockPrefsHydrated] = useState(false);
 
   // Persist UI panel states with viewport-safe map-first defaults
@@ -693,6 +702,23 @@ function DashboardInner() {
               setActiveLayers((prev) =>
                 prev.aither_twins_spaces ? prev : { ...prev, aither_twins_spaces: true },
               );
+            }}
+            worldPickMode={Boolean(worldMapPickReq)}
+            onWorldCoordsPicked={(coords) => {
+              if (!worldMapPickReq) return;
+              setPickedWorldCoords({
+                lat: coords.lat,
+                lng: coords.lng,
+                purpose: worldMapPickReq.purpose,
+                slug: worldMapPickReq.slug,
+                nonce: Date.now(),
+              });
+              setWorldMapPickReq(null);
+              setWorldsOpen(true);
+            }}
+            onWorldPickCancelled={() => {
+              setWorldMapPickReq(null);
+              setWorldsOpen(true);
             }}
           />
         </ErrorBoundary>
@@ -1446,6 +1472,13 @@ function DashboardInner() {
               aither_owner_private_worlds: !prev.aither_owner_private_worlds,
             }))
           }
+          pickedCoords={pickedWorldCoords}
+          onRequestMapPick={(purpose, slug) => {
+            setAgentDropMode(false);
+            setWorldMapPickReq({ purpose, slug });
+            setWorldsOpen(false);
+          }}
+          onClearPickedCoords={() => setPickedWorldCoords(null)}
         />
 
         {/* BACKEND DISCONNECTED BANNER */}

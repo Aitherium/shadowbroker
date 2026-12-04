@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { resolveAitherWorldsProxyRequest } from '@/lib/aitherWorlds';
-import { GET, POST } from '@/app/api/aither-worlds/[...path]/route';
+import { GET, PATCH, POST } from '@/app/api/aither-worlds/[...path]/route';
+import { buildCsp } from '@/proxy';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -27,6 +28,24 @@ describe('aither-worlds proxy allowlist', () => {
       ok: true,
       upstreamPath: '/my-family/invite',
       method: 'POST',
+    });
+    expect(resolveAitherWorldsProxyRequest('PATCH', ['my-family', 'location'])).toEqual({
+      ok: true,
+      upstreamPath: '/my-family/location',
+      method: 'PATCH',
+    });
+    expect(resolveAitherWorldsProxyRequest('GET', ['my-family', 'location'])).toMatchObject({
+      ok: false,
+      status: 405,
+    });
+    expect(resolveAitherWorldsProxyRequest('POST', ['private-twin', 'drop'])).toEqual({
+      ok: true,
+      upstreamPath: '/private-twin/drop',
+      method: 'POST',
+    });
+    expect(resolveAitherWorldsProxyRequest('GET', ['private-twin', 'drop'])).toMatchObject({
+      ok: false,
+      status: 405,
     });
     expect(resolveAitherWorldsProxyRequest('POST', ['../admin', 'invite'])).toMatchObject({
       ok: false,
@@ -75,5 +94,42 @@ describe('/api/aither-worlds/[...path] fail-closed route handler', () => {
     expect(String(url)).toMatch(/\/api\/worlds\/create$/);
     const sentHeaders = init?.headers as Headers;
     expect(sentHeaders.get('cookie')).toBe('aither_session=test-cookie');
+  });
+
+  it('fails closed 401 on PATCH /{slug}/location and POST /private-twin/drop when unauthenticated', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    const patchReq = new NextRequest(
+      'https://shadowbroker.aitherium.com/api/aither-worlds/hearth-home/location',
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ lat: 37.76, lng: -122.43 }),
+      },
+    );
+    const patchRes = await PATCH(patchReq, {
+      params: Promise.resolve({ path: ['hearth-home', 'location'] }),
+    });
+    expect(patchRes.status).toBe(401);
+    expect(patchRes.headers.get('cache-control')).toContain('no-store');
+
+    const dropReq = new NextRequest(
+      'https://shadowbroker.aitherium.com/api/aither-worlds/private-twin/drop',
+      {
+        method: 'POST',
+        body: JSON.stringify({ handle: 'hearth-scout', lat: 37.76, lng: -122.43 }),
+      },
+    );
+    const dropRes = await POST(dropReq, {
+      params: Promise.resolve({ path: ['private-twin', 'drop'] }),
+    });
+    expect(dropRes.status).toBe(401);
+    expect(dropRes.headers.get('cache-control')).toContain('no-store');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('allows https://town.aitherium.com in ShadowBroker frame-src CSP for 3D Agent Cam PiP', () => {
+    const csp = buildCsp('test-nonce', false);
+    expect(csp).toContain('frame-src');
+    expect(csp).toContain('https://town.aitherium.com');
   });
 });

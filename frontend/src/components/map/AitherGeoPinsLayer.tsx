@@ -16,20 +16,24 @@
  *     "Enter Real 3D Terrain (DarkMatter)" targeting town.aitherium.com.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Layer, Marker, Source } from 'react-map-gl/maplibre';
 import {
   Brain,
   Camera,
   Compass,
   Crosshair,
+  Eye,
   ExternalLink,
   Flag,
+  History,
   MapPin,
   MessageSquare,
   Mountain,
+  PictureInPicture2,
   Send,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { API_BASE } from '@/lib/api';
 import {
@@ -37,7 +41,9 @@ import {
   buildDarkMatterWorldUrl,
   buildRelayUrl,
   buildSpaceUrl,
+  cancelTwinCommand,
   districtColor,
+  interpolatePinPose,
   moodColor,
   pinMonogram,
   sanitizeAitherText,
@@ -73,6 +79,81 @@ function useBeaconPulse(active: boolean): number {
   return active ? Math.sin(t * Math.PI) : 0;
 }
 
+const INTERP_DURATION_MS = 900;
+
+/** Smoothly lerp twin markers (`lat`, `lng`, `heading`) between discrete SSE ticks via `rAF`. */
+function useInterpolatedPins(pins: AitherGeoPin[]): AitherGeoPin[] {
+  const [rendered, setRendered] = useState<AitherGeoPin[]>(pins);
+  const currentRef = useRef<Map<string, { lat: number; lng: number; heading: number | null }>>(
+    new Map(),
+  );
+
+  useEffect(() => {
+    if (!pins.length) {
+      currentRef.current.clear();
+      setRendered(pins);
+      return;
+    }
+
+    const transitions = new Map<
+      string,
+      {
+        from: { lat: number; lng: number; heading: number | null };
+        to: { lat: number; lng: number; heading: number | null };
+      }
+    >();
+
+    for (const pin of pins) {
+      const prev = currentRef.current.get(pin.id);
+      const target = { lat: pin.lat, lng: pin.lng, heading: pin.heading ?? null };
+      if (!prev) {
+        currentRef.current.set(pin.id, target);
+      } else {
+        const dLat = Math.abs(target.lat - prev.lat);
+        const dLng = Math.abs(target.lng - prev.lng);
+        const dHdg =
+          typeof prev.heading === 'number' && typeof target.heading === 'number'
+            ? Math.abs(target.heading - prev.heading)
+            : 0;
+        // Skip lerp on huge cross-city teleports (>0.5 deg) so drops snap cleanly
+        if ((dLat > 0.000002 || dLng > 0.000002 || dHdg > 0.5) && dLat < 0.5 && dLng < 0.5) {
+          transitions.set(pin.id, { from: prev, to: target });
+        } else {
+          currentRef.current.set(pin.id, target);
+        }
+      }
+    }
+
+    if (!transitions.size || typeof requestAnimationFrame === 'undefined') {
+      setRendered(pins);
+      return;
+    }
+
+    let rafId = 0;
+    const startedAt = performance.now();
+    const step = (now: number) => {
+      const rawT = Math.min(1, (now - startedAt) / INTERP_DURATION_MS);
+      // Cubic ease-out
+      const ease = 1 - (1 - rawT) ** 3;
+      const framePins = pins.map((pin) => {
+        const tr = transitions.get(pin.id);
+        if (!tr) return pin;
+        const pose = interpolatePinPose(tr.from, tr.to, ease);
+        currentRef.current.set(pin.id, pose);
+        return { ...pin, lat: pose.lat, lng: pose.lng, heading: pose.heading };
+      });
+      setRendered(framePins);
+      if (rawT < 1) {
+        rafId = requestAnimationFrame(step);
+      }
+    };
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [pins]);
+
+  return rendered;
+}
+
 export interface AitherGeoPinsLayerProps {
   state: AitherGeoPinsState;
   visible: boolean;
@@ -92,6 +173,7 @@ export default function AitherGeoPinsLayer({
 }: AitherGeoPinsLayerProps) {
   const active = visible && state.pins.length > 0;
   const pulse = useBeaconPulse(active);
+  const smoothPins = useInterpolatedPins(state.pins);
 
   if (!active) return null;
 
@@ -229,8 +311,8 @@ export default function AitherGeoPinsLayer({
         />
       </Source>
 
-      {/* Native MapLibre <Marker> Twin & Space avatar/mood/heading emblems */}
-      {state.pins.map((pin) => {
+      {/* Native MapLibre <Marker> Twin & Space avatar/mood/heading emblems (smoothly rAF-interpolated) */}
+      {smoothPins.map((pin) => {
         const accent = districtColor(pin.district);
         const moodDot = moodColor(pin.mood);
         const isSelected = selectedPinId === pin.id;
@@ -242,13 +324,18 @@ export default function AitherGeoPinsLayer({
           pin.heading !== null &&
           pin.heading !== undefined &&
           (pin.exploring || (pin.speed ?? 0) > 0.05 || (pin.trail?.length ?? 0) > 1);
+        const dialogueLabel = pin.last_dialogue
+          ? `@${pin.last_dialogue.from_handle} → @${pin.last_dialogue.to_handle}`
+          : '';
         const hasReaction = Boolean(
-          pin.reaction?.spoken_line ||
+          pin.last_dialogue?.line ||
+            pin.reaction?.spoken_line ||
             pin.reaction?.thought ||
             pin.spoken_line ||
             pin.thought,
         );
         const livePill =
+          pin.last_dialogue?.line ||
           pin.reaction?.spoken_line ||
           pin.reaction?.thought ||
           pin.spoken_line ||
@@ -280,24 +367,28 @@ export default function AitherGeoPinsLayer({
               title={`${pin.name} (@${pin.handle}) · ${pin.mood}${pin.city ? ` · ${pin.city}` : ''}`}
               className="group relative flex flex-col items-center cursor-pointer focus:outline-none select-none"
             >
-              {/* Floating live situated Thought Bubble for actively reacting / exploring twins */}
+              {/* Floating live situated Thought / Peer Dialogue Bubble */}
               {showThoughtBubble && (
                 <span
                   data-testid={`aither-geo-pin-thought-${pin.handle}`}
-                  className="relative mb-1.5 max-w-[186px] px-2 py-1 rounded-md font-sans text-[9.5px] leading-tight text-zinc-100 text-left"
+                  className="relative mb-1.5 max-w-[192px] px-2 py-1 rounded-md font-sans text-[9.5px] leading-tight text-zinc-100 text-left"
                   style={{
                     backgroundColor: 'rgba(7, 8, 11, 0.94)',
-                    border: `1px solid ${accent}88`,
+                    border: `1px solid ${dialogueLabel ? '#a78bfa' : accent}88`,
                     boxShadow: `0 6px 16px rgba(0,0,0,0.85), 0 0 10px ${accent}22`,
                   }}
                 >
                   <span className="flex items-center gap-1 font-mono text-[7.5px] uppercase tracking-wider text-zinc-400 mb-0.5">
                     <span
                       className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
-                      style={{ backgroundColor: moodDot }}
+                      style={{ backgroundColor: dialogueLabel ? '#a78bfa' : moodDot }}
                     />
                     <span className="truncate">
-                      {pin.expression || pin.reaction?.expression || pin.action || pin.mood}
+                      {dialogueLabel ||
+                        pin.expression ||
+                        pin.reaction?.expression ||
+                        pin.action ||
+                        pin.mood}
                     </span>
                   </span>
                   <span className="block line-clamp-2">{livePill}</span>
@@ -404,9 +495,12 @@ export interface AitherGeoPinPopupBodyProps {
   pin: AitherGeoPin;
   streamStatus?: AitherGeoPinsState['streamStatus'];
   following?: boolean;
+  pipOpen?: boolean;
   enableCctvLookup?: boolean;
   onToggleFollow?: (handle: string) => void;
+  onOpenPip?: (pin: AitherGeoPin) => void;
   onCommandSent?: (handle: string, command: AitherActiveCommand) => void;
+  onCommandCancelled?: (handle: string) => void;
   onClose?: () => void;
   onEnterDarkMatter?: (pin: AitherGeoPin, url: string) => void;
 }
@@ -417,9 +511,12 @@ export function AitherGeoPinPopupBody({
   pin,
   streamStatus,
   following = false,
+  pipOpen = false,
   enableCctvLookup = false,
   onToggleFollow,
+  onOpenPip,
   onCommandSent,
+  onCommandCancelled,
   onClose,
   onEnterDarkMatter,
 }: AitherGeoPinPopupBodyProps) {
@@ -447,7 +544,10 @@ export function AitherGeoPinPopupBody({
   // Direct natural-language command form state
   const [commandInput, setCommandInput] = useState('');
   const [commandSending, setCommandSending] = useState(false);
-  const [commandFeedback, setCommandFeedback] = useState<string | null>(null);
+  const [commandCancelling, setCommandCancelling] = useState(false);
+  const [commandFeedback, setCommandFeedback] = useState<{ text: string; isError: boolean } | null>(
+    null,
+  );
 
   const primaryCctv = pinCctv[0] ?? fetchedCctv[0] ?? null;
   const visiblePois = pinPois.length ? pinPois : fetchedPois;
@@ -518,25 +618,55 @@ export function AitherGeoPinPopupBody({
         handle: pin.handle,
         instruction: clean,
       });
-      if (res.command) {
+      if (res.ok && res.command) {
         onCommandSent?.(pin.handle, res.command);
         setCommandInput('');
-        setCommandFeedback(`Dispatched → ${res.command.target_label}`);
+        const hasCoords =
+          res.command.target_lat !== null && res.command.target_lng !== null;
+        setCommandFeedback({
+          text: hasCoords
+            ? `Dispatched → ${res.command.target_label}`
+            : `Sent "${res.command.target_label}" (could not geocode exact map pin; twin navigating by bearing)`,
+          isError: !hasCoords,
+        });
       } else {
-        setCommandFeedback(res.error || 'Unable to dispatch command');
+        setCommandFeedback({
+          text: res.error || 'Could not geocode or dispatch command — try adding a city name.',
+          isError: true,
+        });
       }
     } finally {
       setCommandSending(false);
     }
   };
 
+  const handleCommandCancel = async () => {
+    if (commandCancelling) return;
+    setCommandCancelling(true);
+    setCommandFeedback(null);
+    try {
+      const res = await cancelTwinCommand(pin.handle);
+      onCommandCancelled?.(pin.handle);
+      setCommandFeedback({
+        text: res.ok ? 'Mission cancelled' : res.error || 'Mission cancelled locally',
+        isError: !res.ok,
+      });
+    } finally {
+      setCommandCancelling(false);
+    }
+  };
+
   const reactionThought = pin.reaction?.thought || pin.thought || '';
   const reactionSpoken = pin.reaction?.spoken_line || pin.spoken_line || '';
   const reactionModel = pin.reaction?.model || pin.model || '';
+  const reactionVision = pin.reaction?.vision_caption || pin.vision_caption || '';
+  const reactionVisionModel = pin.reaction?.vision_model || pin.vision_model || '';
   const reactionExpression = pin.reaction?.expression || pin.expression || '';
   const reactionCns = pin.reaction?.cns ?? pin.cns ?? null;
   const recalledCount = pin.reaction?.recalled_count ?? pin.recalled_count ?? 0;
-  const hasReactionCard = Boolean(reactionThought || reactionSpoken || reactionCns || reactionModel);
+  const hasReactionCard = Boolean(
+    reactionThought || reactionSpoken || reactionCns || reactionModel || reactionVision,
+  );
   const isFallbackModel = /fallback|timeout|offline/i.test(reactionModel);
 
   const handleEnterClick = () => {
@@ -686,6 +816,22 @@ export function AitherGeoPinPopupBody({
               {reactionThought}
             </p>
           )}
+          {reactionVision && (
+            <div
+              data-testid="aither-reaction-vision"
+              className="flex items-start gap-1 text-[9.5px] leading-snug text-cyan-200/90 bg-[#07080B]/80 border border-cyan-500/20 rounded px-1.5 py-1 font-sans"
+            >
+              <Eye size={10} className="text-cyan-400 shrink-0 mt-0.5" />
+              <span className="min-w-0">
+                {reactionVision}
+                {reactionVisionModel ? (
+                  <span className="ml-1 font-mono text-[8px] text-cyan-400/75">
+                    [{reactionVisionModel}]
+                  </span>
+                ) : null}
+              </span>
+            </div>
+          )}
 
           {reactionCns && (
             <div data-testid="aither-cns-pills" className="grid grid-cols-3 gap-1 pt-0.5">
@@ -780,18 +926,31 @@ export function AitherGeoPinPopupBody({
         </div>
       )}
 
-      {/* Active Command Mission + Direct Natural-Language Command Input */}
+      {/* Active Command Mission + Direct Natural-Language Command Input + History */}
       {!isSpace && (
         <div className="mb-2 space-y-1.5">
           {pin.active_command && (
             <div
               data-testid="aither-active-command"
-              className="flex items-center gap-1.5 px-2 py-1 rounded bg-amber-500/12 border border-amber-400/45 text-[9.5px] text-amber-100"
+              className="flex items-center justify-between gap-1.5 px-2 py-1 rounded bg-amber-500/12 border border-amber-400/45 text-[9.5px] text-amber-100"
             >
-              <Flag size={10} className="text-amber-300 shrink-0" />
-              <span className="truncate font-semibold">
-                Mission: {pin.active_command.target_label || pin.active_command.instruction}
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <Flag size={10} className="text-amber-300 shrink-0" />
+                <span className="truncate font-semibold">
+                  Mission: {pin.active_command.target_label || pin.active_command.instruction}
+                </span>
               </span>
+              <button
+                type="button"
+                data-testid="aither-command-cancel"
+                disabled={commandCancelling}
+                onClick={() => void handleCommandCancel()}
+                title="Cancel active mission"
+                className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-500/20 hover:bg-red-500/35 border border-red-400/50 text-[8.5px] font-bold uppercase tracking-wider text-red-200 cursor-pointer disabled:opacity-40"
+              >
+                <X size={9} />
+                Cancel
+              </button>
             </div>
           )}
           <form
@@ -822,9 +981,41 @@ export function AitherGeoPinPopupBody({
           {commandFeedback && (
             <div
               data-testid="aither-command-feedback"
-              className="text-[9px] text-amber-200/90 truncate px-0.5"
+              className={`text-[9px] truncate px-0.5 ${
+                commandFeedback.isError ? 'text-rose-300' : 'text-amber-200/90'
+              }`}
             >
-              {commandFeedback}
+              {commandFeedback.text}
+            </div>
+          )}
+          {pin.command_history && pin.command_history.length > 0 && (
+            <div
+              data-testid="aither-command-history"
+              className="rounded bg-[#0C0E13] border border-white/[0.08] px-2 py-1 space-y-0.5"
+            >
+              <div className="flex items-center gap-1 text-[8px] uppercase tracking-wider text-zinc-500">
+                <History size={9} />
+                <span>Recent Commands</span>
+              </div>
+              {pin.command_history.slice(0, 3).map((item) => (
+                <div
+                  key={item.command_id}
+                  className="flex items-center justify-between gap-1.5 text-[9px] text-zinc-300"
+                >
+                  <span className="truncate">{item.target_label || item.instruction}</span>
+                  <span
+                    className={`shrink-0 text-[8px] uppercase ${
+                      item.status === 'arrived'
+                        ? 'text-emerald-400'
+                        : item.status === 'cancelled'
+                          ? 'text-zinc-500'
+                          : 'text-amber-300'
+                    }`}
+                  >
+                    {item.status || 'active'}
+                  </span>
+                </div>
+              ))}
             </div>
           )}
         </div>
@@ -884,21 +1075,39 @@ export function AitherGeoPinPopupBody({
         </div>
       ) : null}
 
-      {/* Primary CTA: Enter Real DarkMatter 3D Terrain */}
-      <a
-        href={darkmatterUrl}
-        data-testid="enter-darkmatter-btn"
-        onClick={handleEnterClick}
-        className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded text-[10px] font-bold tracking-[0.13em] uppercase transition-colors mb-2"
-        style={{
-          backgroundColor: `${accent}24`,
-          border: `1px solid ${accent}99`,
-          color: '#F8FAFC',
-        }}
-      >
-        <Sparkles size={12} style={{ color: accent }} />
-        <span>Enter Real 3D Terrain (DarkMatter)</span>
-      </a>
+      {/* Primary CTAs: Enter Real DarkMatter 3D Terrain + Inline 3D Cam PiP */}
+      <div className="flex items-center gap-1.5 mb-2">
+        <a
+          href={darkmatterUrl}
+          data-testid="enter-darkmatter-btn"
+          onClick={handleEnterClick}
+          className="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-2 rounded text-[9.5px] font-bold tracking-[0.11em] uppercase transition-colors"
+          style={{
+            backgroundColor: `${accent}24`,
+            border: `1px solid ${accent}99`,
+            color: '#F8FAFC',
+          }}
+        >
+          <Sparkles size={12} style={{ color: accent }} />
+          <span className="truncate">Enter Real 3D Terrain (DarkMatter)</span>
+        </a>
+        {!isSpace && onOpenPip && (
+          <button
+            type="button"
+            data-testid="open-darkmatter-pip-btn"
+            onClick={() => onOpenPip(pin)}
+            title="Toggle inline live 3D Agent Cam PiP inside ShadowBroker Earth"
+            className={`shrink-0 inline-flex items-center gap-1 px-2 py-2 rounded text-[9px] font-bold tracking-wider uppercase border transition-colors cursor-pointer ${
+              pipOpen
+                ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100'
+                : 'bg-[#0C0E13] border-white/[0.16] text-zinc-200 hover:border-cyan-400/60 hover:text-cyan-100'
+            }`}
+          >
+            <PictureInPicture2 size={11} />
+            <span>3D PiP</span>
+          </button>
+        )}
+      </div>
 
       {/* Secondary doors: AitherSpace + Relay */}
       <div className="grid grid-cols-2 gap-1.5">

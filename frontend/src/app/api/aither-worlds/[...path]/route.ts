@@ -66,7 +66,7 @@ async function handleProxy(
   if (authorization) forwardHeaders.set('Authorization', authorization);
 
   let bodyText: string | undefined;
-  if (resolved.method === 'POST') {
+  if (resolved.method === 'POST' || resolved.method === 'PATCH') {
     const contentType = req.headers.get('content-type') || 'application/json';
     forwardHeaders.set('Content-Type', contentType);
     bodyText = await req.text();
@@ -111,6 +111,13 @@ export async function GET(
 }
 
 export async function POST(
+  req: NextRequest,
+  context: { params: Promise<{ path: string[] }> },
+): Promise<NextResponse> {
+  return handleProxy(req, context);
+}
+
+export async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> },
 ): Promise<NextResponse> {

@@ -1307,7 +1307,7 @@ def fetch_nearby_pois(
 
 
 def get_maritime_status() -> dict[str, Any]:
-    """Honest AIS/AISHub upstream availability status (zero synthetic vessels)."""
+    """Honest AIS/AISHub + keyless Digitraffic public AIS status (zero synthetic vessels)."""
     ais_configured = False
     ais_connected = False
     proxy_spawns = 0
@@ -1321,19 +1321,38 @@ def get_maritime_status() -> dict[str, Any]:
     except Exception:
         pass
     aishub_configured = bool(os.environ.get("AISHUB_USERNAME", "").strip())
-    note = (
-        "Live AIS maritime stream active"
-        if ais_connected
-        else (
-            "AIS_API_KEY and AISHUB_USERNAME not configured; only tracked naval carriers are populated"
-            if not ais_configured and not aishub_configured
-            else "AIS configured but upstream stream currently disconnected"
+
+    public_ais_count = 0
+    try:
+        from services.fetchers.digitraffic_ais import digitraffic_status
+
+        public_ais_count = int(digitraffic_status().get("vessel_count") or 0)
+    except Exception:
+        pass
+
+    if ais_connected:
+        source = "aisstream"
+        note = "Live global AISStream maritime feed active"
+    elif public_ais_count > 0:
+        source = "digitraffic_public_ais"
+        note = (
+            f"Keyless Digitraffic public AIS active ({public_ais_count} live Baltic/Nordic vessels); "
+            "set AIS_API_KEY for global AISStream coverage"
         )
-    )
+    elif not ais_configured and not aishub_configured:
+        source = "carriers_only"
+        note = "AIS_API_KEY and AISHUB_USERNAME not configured; Digitraffic public AIS warming up"
+    else:
+        source = "carriers_only"
+        note = "AIS configured but upstream stream currently disconnected"
+
     return {
+        "source": source,
+        "ais_stream_configured": ais_configured,
         "ais_configured": ais_configured,
         "aishub_configured": aishub_configured,
         "ais_connected": ais_connected,
+        "public_ais_vessels": public_ais_count,
         "proxy_spawn_count": proxy_spawns,
         "note": note,
     }

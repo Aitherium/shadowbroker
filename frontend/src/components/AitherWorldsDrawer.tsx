@@ -12,6 +12,7 @@ import {
   Briefcase,
   Check,
   Copy,
+  Crosshair,
   ExternalLink,
   Globe,
   Home,
@@ -23,6 +24,7 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -41,12 +43,25 @@ import {
   type AitherWorldVisibility,
 } from '@/lib/aitherWorlds';
 
+export type AitherWorldMapPickPurpose = 'create' | 'pin-world' | 'drop-private-twin';
+
+export interface AitherWorldPickedCoords {
+  lat: number;
+  lng: number;
+  purpose: AitherWorldMapPickPurpose;
+  slug?: string;
+  nonce: number;
+}
+
 export interface AitherWorldsDrawerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onFlyTo?: (lat: number, lng: number, zoom?: number) => void;
   showPrivateLayer?: boolean;
   onTogglePrivateLayer?: () => void;
+  pickedCoords?: AitherWorldPickedCoords | null;
+  onRequestMapPick?: (purpose: AitherWorldMapPickPurpose, slug?: string) => void;
+  onClearPickedCoords?: () => void;
 }
 
 export function AitherWorldsButton({
@@ -81,6 +96,9 @@ export default function AitherWorldsDrawer({
   onFlyTo,
   showPrivateLayer,
   onTogglePrivateLayer,
+  pickedCoords,
+  onRequestMapPick,
+  onClearPickedCoords,
 }: AitherWorldsDrawerProps) {
   const [worlds, setWorlds] = useState<AitherWorldRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -96,10 +114,23 @@ export default function AitherWorldsDrawer({
   const [description, setDescription] = useState('');
   const [visibility, setVisibility] = useState<AitherWorldVisibility>('private');
   const [publicListing, setPublicListing] = useState(false);
+  const [createLat, setCreateLat] = useState('');
+  const [createLng, setCreateLng] = useState('');
+  const [createLocLabel, setCreateLocLabel] = useState('');
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
-  // Per-world invite mint & copy state
+  // Drop Private / Hearth Twin inline state
+  const [showPrivateDrop, setShowPrivateDrop] = useState(false);
+  const [privateTwinHandle, setPrivateTwinHandle] = useState('hearth-scout');
+  const [privateTwinLat, setPrivateTwinLat] = useState('');
+  const [privateTwinLng, setPrivateTwinLng] = useState('');
+  const [privateTwinLabel, setPrivateTwinLabel] = useState('');
+  const [droppingPrivateTwin, setDroppingPrivateTwin] = useState(false);
+  const [privateDropStatus, setPrivateDropStatus] = useState<string | null>(null);
+
+  // Per-world pinning + invite mint & copy state
+  const [pinningSlug, setPinningSlug] = useState<string | null>(null);
   const [mintingSlug, setMintingSlug] = useState<string | null>(null);
   const [invitesBySlug, setInvitesBySlug] = useState<Record<string, AitherWorldInvite>>({});
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
@@ -131,6 +162,102 @@ export default function AitherWorldsDrawer({
       setLoading(false);
     }
   }, []);
+
+  const handlePinWorldLocation = useCallback(
+    async (worldSlug: string, lat: number, lng: number, label?: string) => {
+      setPinningSlug(worldSlug);
+      setError(null);
+      try {
+        const res = await fetch(`/api/aither-worlds/${encodeURIComponent(worldSlug)}/location`, {
+          method: 'PATCH',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            lat: Number(lat.toFixed(6)),
+            lng: Number(lng.toFixed(6)),
+            location_label: label || `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+          }),
+        });
+        if (!res.ok) {
+          const errData = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+          setError(
+            typeof errData.detail === 'string'
+              ? errData.detail
+              : `Could not pin world location (HTTP ${res.status}).`,
+          );
+          return;
+        }
+        emitAitherWorldsRefresh();
+        void loadWorlds();
+      } catch {
+        setError('Network error while pinning world location.');
+      } finally {
+        setPinningSlug(null);
+      }
+    },
+    [loadWorlds],
+  );
+
+  // Consume coordinates picked from the MapLibre Earth canvas
+  useEffect(() => {
+    if (!pickedCoords) return;
+    if (pickedCoords.purpose === 'create') {
+      setCreateLat(pickedCoords.lat.toFixed(5));
+      setCreateLng(pickedCoords.lng.toFixed(5));
+      setShowCreate(true);
+      setShowPrivateDrop(false);
+    } else if (pickedCoords.purpose === 'drop-private-twin') {
+      setPrivateTwinLat(pickedCoords.lat.toFixed(5));
+      setPrivateTwinLng(pickedCoords.lng.toFixed(5));
+      setShowPrivateDrop(true);
+      setShowCreate(false);
+    } else if (pickedCoords.purpose === 'pin-world' && pickedCoords.slug) {
+      void handlePinWorldLocation(pickedCoords.slug, pickedCoords.lat, pickedCoords.lng);
+    }
+    onClearPickedCoords?.();
+  }, [pickedCoords, handlePinWorldLocation, onClearPickedCoords]);
+
+  const handleDropPrivateTwinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanHandle = privateTwinHandle.trim().toLowerCase().replace(/^@+/, '');
+    const lat = Number(privateTwinLat);
+    const lng = Number(privateTwinLng);
+    if (!cleanHandle || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+      setPrivateDropStatus('Enter a handle and pick valid Earth coordinates.');
+      return;
+    }
+    setDroppingPrivateTwin(true);
+    setPrivateDropStatus(null);
+    try {
+      const res = await fetch('/api/aither-worlds/private-twin/drop', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          handle: cleanHandle,
+          lat: Number(lat.toFixed(6)),
+          lng: Number(lng.toFixed(6)),
+          label: privateTwinLabel.trim() || `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!res.ok) {
+        setPrivateDropStatus(
+          typeof data.detail === 'string'
+            ? data.detail
+            : `Private twin drop failed (HTTP ${res.status}).`,
+        );
+        return;
+      }
+      setPrivateDropStatus(`Pinned private twin @${cleanHandle} on your owner-only Earth layer.`);
+      emitAitherWorldsRefresh();
+      onFlyTo?.(lat, lng, 12);
+    } catch {
+      setPrivateDropStatus('Network error while dropping private twin.');
+    } finally {
+      setDroppingPrivateTwin(false);
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -182,6 +309,15 @@ export default function AitherWorldsDrawer({
     setCreating(true);
     setCreateError(null);
     try {
+      const parsedLat = createLat.trim() !== '' ? Number(createLat) : NaN;
+      const parsedLng = createLng.trim() !== '' ? Number(createLng) : NaN;
+      const hasGeo =
+        Number.isFinite(parsedLat) &&
+        Number.isFinite(parsedLng) &&
+        parsedLat >= -90 &&
+        parsedLat <= 90 &&
+        parsedLng >= -180 &&
+        parsedLng <= 180;
       const payload = {
         kind: createKind,
         name: cleanName,
@@ -189,6 +325,14 @@ export default function AitherWorldsDrawer({
         description: description.trim(),
         visibility: createKind === 'family' ? 'family' : visibility,
         public_listing: createKind === 'family' ? false : publicListing,
+        ...(hasGeo
+          ? {
+              lat: Number(parsedLat.toFixed(6)),
+              lng: Number(parsedLng.toFixed(6)),
+              location_label:
+                createLocLabel.trim() || `${parsedLat.toFixed(4)}, ${parsedLng.toFixed(4)}`,
+            }
+          : {}),
       };
       const res = await fetch('/api/aither-worlds/create', {
         method: 'POST',
@@ -223,6 +367,9 @@ export default function AitherWorldsDrawer({
       setSlug('');
       setSlugTouched(false);
       setDescription('');
+      setCreateLat('');
+      setCreateLng('');
+      setCreateLocLabel('');
       setShowCreate(false);
       emitAitherWorldsRefresh();
       void loadWorlds();
@@ -359,6 +506,23 @@ export default function AitherWorldsDrawer({
               <span>Fly To</span>
             </button>
           )}
+          {onRequestMapPick && (
+            <button
+              type="button"
+              data-testid={`pin-world-map-${w.slug}`}
+              disabled={pinningSlug === w.slug}
+              onClick={() => onRequestMapPick('pin-world', w.slug)}
+              title="Click Earth to pin or move this private/family world's coordinates"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#07080B] border border-white/[0.1] hover:border-cyan-500/60 text-[9.5px] text-cyan-200 disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              {pinningSlug === w.slug ? (
+                <Loader2 size={9} className="animate-spin" />
+              ) : (
+                <Crosshair size={9} className="text-cyan-400" />
+              )}
+              <span>{w.lat !== null ? 'Move Pin' : 'Pin on Map'}</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={mintingSlug === w.slug}
@@ -436,9 +600,30 @@ export default function AitherWorldsDrawer({
           {!unauthenticated && (
             <button
               type="button"
+              data-testid="drop-private-twin-toggle"
+              onClick={() => {
+                setShowPrivateDrop((v) => !v);
+                setShowCreate(false);
+                setPrivateDropStatus(null);
+              }}
+              title="Drop a private/Hearth twin visible ONLY to you on ShadowBroker Earth"
+              className={`inline-flex items-center gap-1 px-1.5 py-1 rounded border text-[9px] font-bold tracking-wider transition-colors cursor-pointer ${
+                showPrivateDrop
+                  ? 'border-fuchsia-400/80 bg-fuchsia-950/60 text-fuchsia-100'
+                  : 'border-fuchsia-500/40 bg-fuchsia-950/30 hover:bg-fuchsia-900/40 text-fuchsia-200'
+              }`}
+            >
+              <Sparkles size={9} />
+              <span>Twin</span>
+            </button>
+          )}
+          {!unauthenticated && (
+            <button
+              type="button"
               data-testid="aither-worlds-create-toggle"
               onClick={() => {
                 setShowCreate((v) => !v);
+                setShowPrivateDrop(false);
                 setCreateError(null);
               }}
               className="inline-flex items-center gap-1 px-2 py-1 rounded border border-violet-500/60 bg-violet-950/50 hover:bg-violet-900/60 text-[9.5px] font-bold tracking-wider text-violet-200 transition-colors"
@@ -496,6 +681,96 @@ export default function AitherWorldsDrawer({
               <span>Sign in with Aitherium ID</span>
             </a>
           </div>
+        ) : showPrivateDrop ? (
+          <form
+            onSubmit={(ev) => void handleDropPrivateTwinSubmit(ev)}
+            data-testid="drop-private-twin-form"
+            className="rounded-md bg-[#0C0E13] border border-fuchsia-500/35 p-3 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[10px] font-bold tracking-[0.14em] uppercase text-fuchsia-300 flex items-center gap-1.5">
+                <Lock size={10} />
+                <span>Drop Private / Hearth Twin</span>
+              </div>
+              {onRequestMapPick && (
+                <button
+                  type="button"
+                  data-testid="drop-private-twin-pick-map"
+                  onClick={() => onRequestMapPick('drop-private-twin')}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/50 text-[9px] font-bold text-cyan-200 cursor-pointer"
+                >
+                  <Crosshair size={9} />
+                  <span>Pick on Map</span>
+                </button>
+              )}
+            </div>
+            <p className="text-[10px] text-zinc-400 font-sans">
+              Visible strictly on your authenticated owner-only map layer — never exposed publicly.
+            </p>
+            <label className="block space-y-1">
+              <span className="text-[9px] uppercase tracking-wider text-zinc-400">Twin Handle</span>
+              <input
+                type="text"
+                required
+                maxLength={48}
+                value={privateTwinHandle}
+                onChange={(e) => setPrivateTwinHandle(e.target.value)}
+                placeholder="hearth-scout"
+                className="w-full rounded bg-[#07080B] border border-white/[0.12] px-2.5 py-1.5 text-[11px] text-white focus:border-fuchsia-400 focus:outline-none"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-1.5">
+              <input
+                type="text"
+                required
+                value={privateTwinLat}
+                onChange={(e) => setPrivateTwinLat(e.target.value)}
+                placeholder="Lat"
+                className="rounded bg-[#07080B] border border-white/[0.12] px-2 py-1 text-[10px] text-white focus:border-fuchsia-400 focus:outline-none"
+              />
+              <input
+                type="text"
+                required
+                value={privateTwinLng}
+                onChange={(e) => setPrivateTwinLng(e.target.value)}
+                placeholder="Lng"
+                className="rounded bg-[#07080B] border border-white/[0.12] px-2 py-1 text-[10px] text-white focus:border-fuchsia-400 focus:outline-none"
+              />
+            </div>
+            <input
+              type="text"
+              maxLength={80}
+              value={privateTwinLabel}
+              onChange={(e) => setPrivateTwinLabel(e.target.value)}
+              placeholder="Location label (optional)"
+              className="w-full rounded bg-[#07080B] border border-white/[0.12] px-2 py-1 text-[10px] text-white focus:border-fuchsia-400 focus:outline-none"
+            />
+            {privateDropStatus && (
+              <div
+                data-testid="drop-private-twin-status"
+                className="text-[10px] text-fuchsia-200 bg-fuchsia-950/35 border border-fuchsia-500/30 rounded px-2 py-1"
+              >
+                {privateDropStatus}
+              </div>
+            )}
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowPrivateDrop(false)}
+                className="px-2.5 py-1.5 rounded border border-white/[0.1] text-[10px] text-zinc-400 hover:text-white cursor-pointer"
+              >
+                Back
+              </button>
+              <button
+                type="submit"
+                disabled={droppingPrivateTwin}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-fuchsia-400/70 bg-fuchsia-950/60 hover:bg-fuchsia-900/60 text-[10px] font-bold tracking-wider text-fuchsia-100 disabled:opacity-50 cursor-pointer"
+              >
+                {droppingPrivateTwin ? <Loader2 size={10} className="animate-spin" /> : <Lock size={10} />}
+                <span>Drop Private Twin</span>
+              </button>
+            </div>
+          </form>
         ) : showCreate ? (
           <form
             onSubmit={handleCreateSubmit}
@@ -576,6 +851,49 @@ export default function AitherWorldsDrawer({
                 className="w-full rounded bg-[#07080B] border border-white/[0.12] px-2.5 py-1.5 text-[11px] text-white placeholder:text-zinc-600 focus:border-violet-400 focus:outline-none"
               />
             </label>
+
+            <div className="rounded bg-[#07080B] border border-white/[0.1] p-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[9px] uppercase tracking-wider text-zinc-400">
+                  Earth Anchor (Owner-Only Map Pin)
+                </span>
+                {onRequestMapPick && (
+                  <button
+                    type="button"
+                    data-testid="create-world-pick-map"
+                    onClick={() => onRequestMapPick('create')}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/50 text-[9px] font-bold text-cyan-200 cursor-pointer"
+                  >
+                    <Crosshair size={9} />
+                    <span>Pick on Map</span>
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="text"
+                  value={createLat}
+                  onChange={(e) => setCreateLat(e.target.value)}
+                  placeholder="Lat (e.g. 37.7749)"
+                  className="rounded bg-[#0C0E13] border border-white/[0.1] px-2 py-1 text-[10px] text-white placeholder:text-zinc-600 focus:border-cyan-400 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={createLng}
+                  onChange={(e) => setCreateLng(e.target.value)}
+                  placeholder="Lng (e.g. -122.4194)"
+                  className="rounded bg-[#0C0E13] border border-white/[0.1] px-2 py-1 text-[10px] text-white placeholder:text-zinc-600 focus:border-cyan-400 focus:outline-none"
+                />
+              </div>
+              <input
+                type="text"
+                maxLength={80}
+                value={createLocLabel}
+                onChange={(e) => setCreateLocLabel(e.target.value)}
+                placeholder="Location label (optional, e.g. Hearth SF)"
+                className="w-full rounded bg-[#0C0E13] border border-white/[0.1] px-2 py-1 text-[10px] text-white placeholder:text-zinc-600 focus:border-cyan-400 focus:outline-none"
+              />
+            </div>
 
             {createKind === 'family' ? (
               <div className="flex items-center gap-1.5 rounded bg-amber-950/30 border border-amber-500/35 px-2.5 py-1.5 text-[9.5px] text-amber-200">

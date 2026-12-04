@@ -4,6 +4,7 @@ import {
   AITHER_EXPLORE_DROP_URL,
   AITHER_GEO_PIN_ENTITY_TYPE,
   applyTwinCommandUpdate,
+  applyTwinDialogueUpdate,
   applyTwinPresenceUpdate,
   applyTwinReactionUpdate,
   applyWorldPulseUpdate,
@@ -11,7 +12,9 @@ import {
   buildRelayUrl,
   buildShadowBrokerReturnUrl,
   buildSpaceUrl,
+  cancelTwinCommand,
   dropTwinAtLocation,
+  interpolatePinPose,
   pinsToCommandRoutesGeoJSON,
   pinsToCommandTargetsGeoJSON,
   pinsToGeoJSON,
@@ -24,6 +27,10 @@ import {
   extractOwnerPrivatePins,
   ownerPrivatePinsToGeoJSON,
 } from '@/lib/aitherWorlds';
+import {
+  DARKMATTER_TOWN_ORIGIN,
+  parseDarkMatterPipMessage,
+} from '@/components/map/DarkMatterPipPanel';
 import {
   applyMap3DTerrain,
   BUILDINGS_3D_LAYER_ID,
@@ -465,5 +472,96 @@ describe('aitherGeoPins sanitization & URL builders', () => {
     expect(pins[0].location_label).toBe('Hearth SF');
     const fc = ownerPrivatePinsToGeoJSON(pins);
     expect(fc.features).toHaveLength(3);
+  });
+
+  it('hydrates cold-reload reaction/vision/command_history, interpolates heading shortest-arc, cancels mission, handles dialogue, and checks PiP postMessage origin', async () => {
+    const { pins } = sanitizeAitherGeoPinsPayload({
+      pins: [
+        {
+          id: 'twin:aither',
+          handle: 'aither',
+          name: 'Aither',
+          kind: 'twin',
+          district: 'civic',
+          lat: 37.7544,
+          lng: -122.4477,
+          city: 'San Francisco',
+          mood: 'awed',
+          stage: 'live',
+          form: 'luminary',
+          status_line: 'Ridge overlook',
+          thought: 'Sutro Tower looms above the fog.',
+          spoken_line: 'Cold dusk wind across the hills.',
+          expression: 'surprised',
+          model: 'deepseek-v4-flash',
+          vision_caption: 'Tall red-and-white tower on hillside',
+          vision_model: 'bonsai2.5-27b-5090',
+          cns: { curiosity: 0.88, caution: 0.42, awe: 0.91 },
+          nearby_cctv: [{ id: 'c1', media_proxy_url: '/api/cctv/media?url=https%3A%2F%2Fcam.example%2F1.jpg', distance_km: 1.5 }],
+          active_command: {
+            command_id: 'cmd-9',
+            instruction: 'Walk to Coit Tower',
+            target_lat: 37.8024,
+            target_lng: -122.4058,
+            target_label: 'Coit Tower',
+          },
+          command_history: [
+            { command_id: 'cmd-8', instruction: 'Walk to Twin Peaks', target_label: 'Twin Peaks', status: 'arrived' },
+          ],
+        },
+      ],
+    });
+
+    expect(pins[0].reaction?.thought).toContain('Sutro Tower');
+    expect(pins[0].vision_caption).toContain('red-and-white tower');
+    expect(pins[0].vision_model).toBe('bonsai2.5-27b-5090');
+    expect(pins[0].cns?.awe).toBeCloseTo(0.91, 2);
+    expect(pins[0].nearby_cctv).toHaveLength(1);
+    expect(pins[0].command_history).toHaveLength(1);
+
+    // Shortest-arc heading interpolation across 350 -> 10 deg
+    const mid = interpolatePinPose(
+      { lat: 37.0, lng: -122.0, heading: 350 },
+      { lat: 38.0, lng: -121.0, heading: 10 },
+      0.5,
+    );
+    expect(mid.lat).toBeCloseTo(37.5, 5);
+    expect(mid.lng).toBeCloseTo(-121.5, 5);
+    expect(mid.heading).toBeCloseTo(0, 3);
+
+    // Cancel & dialogue SSE handling
+    const afterCancel = applyTwinCommandUpdate(pins, { handle: 'aither', status: 'cancelled' });
+    expect(afterCancel[0].active_command).toBeNull();
+    expect(afterCancel[0].command_history?.[0]?.status).toBe('cancelled');
+
+    const afterDialogue = applyTwinDialogueUpdate(afterCancel, {
+      from_handle: 'aither',
+      to_handle: 'lyra',
+      line: 'Look at that Airbus banking over the bay!',
+    });
+    expect(afterDialogue[0].last_dialogue?.to_handle).toBe('lyra');
+    expect(afterDialogue[0].spoken_line).toContain('Airbus');
+
+    const delMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const cancelRes = await cancelTwinCommand('aither');
+    expect(cancelRes.ok).toBe(true);
+    expect(delMock).toHaveBeenCalledWith(
+      `${AITHER_EXPLORE_BASE_URL}/aither/command`,
+      expect.objectContaining({ method: 'DELETE' }),
+    );
+
+    // PiP postMessage strict origin validation
+    expect(parseDarkMatterPipMessage('https://evil.example', { type: 'dm:pose' })).toBeNull();
+    expect(
+      parseDarkMatterPipMessage(DARKMATTER_TOWN_ORIGIN, { type: 'dm:pose', handle: 'aither', lat: 37.75 }),
+    ).toMatchObject({ type: 'dm:pose' });
+    expect(
+      parseDarkMatterPipMessage(DARKMATTER_TOWN_ORIGIN, { type: 'dm:reaction', handle: 'aither' }),
+    ).toMatchObject({ type: 'dm:reaction' });
+
+    const embedUrl = new URL(buildDarkMatterWorldUrl(pins[0], { explore: true, embed: true }));
+    expect(embedUrl.searchParams.get('embed')).toBe('1');
   });
 });

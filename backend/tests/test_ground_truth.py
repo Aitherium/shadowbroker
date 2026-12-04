@@ -211,3 +211,47 @@ def test_fetch_nearby_pois_merges_dedups_and_promotes_photon_street(monkeypatch)
     assert packet["place"]["source"] == "photon-osm"
     assert packet["place"]["road"] == "Central"
     assert packet["place"]["neighbourhood"] == "Altstadt"
+
+
+def test_digitraffic_ais_parsing_and_maritime_status():
+    from services.fetchers import digitraffic_ais as dt
+
+    dt.clear_digitraffic_cache()
+    payload = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "mmsi": 230981810,
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [24.9384, 60.1699]},
+                "properties": {"mmsi": 230981810, "sog": 12.4, "cog": 182.5, "heading": 511},
+            },
+            {
+                "mmsi": 255915626,
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [25.10, 60.20]},
+                "properties": {"mmsi": 255915626, "sog": 102.3, "cog": 45.0, "heading": 48},
+            },
+            {
+                "mmsi": 0,
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [0.0, 0.0]},
+                "properties": {"mmsi": 0, "sog": 0.0, "cog": 0.0, "heading": 0},
+            },
+        ],
+    }
+    meta = {
+        230981810: {"mmsi": 230981810, "name": "BALTIC PRINCESS", "callSign": "OJ1234", "destination": "FI HEL", "imo": 9354284, "shipType": 60},
+        255915626: {"mmsi": 255915626, "name": "SAAREMAA", "callSign": "CQ2084", "destination": "SE JAT", "imo": 9973274, "shipType": 70},
+    }
+    vessels = dt.parse_digitraffic_payload(payload, meta)
+    assert len(vessels) == 2
+    assert vessels[0]["name"] == "BALTIC PRINCESS"
+    assert vessels[0]["type"] == "passenger"
+    assert vessels[0]["heading"] == 182  # 511 falls back to cog
+    assert vessels[0]["source"] == "digitraffic_public_ais"
+    assert vessels[1]["type"] == "cargo"
+    assert vessels[1]["sog"] == 0.0  # 102.3 sanitized to 0.0
+
+    ms = gt.get_maritime_status()
+    assert "source" in ms and "ais_stream_configured" in ms and "public_ais_vessels" in ms

@@ -198,16 +198,23 @@ describe('AitherGeoPinPopupBody', () => {
     });
 
     const onCommandSent = vi.fn();
+    const onCommandCancelled = vi.fn();
+    const onOpenPip = vi.fn();
     render(
       <AitherGeoPinPopupBody
         pin={commanded[0]}
         streamStatus="live"
         onCommandSent={onCommandSent}
+        onCommandCancelled={onCommandCancelled}
+        onOpenPip={onOpenPip}
       />,
     );
 
     expect(screen.getByTestId('aither-active-command').textContent).toContain('Lindenhof');
     expect(screen.getByTestId('aither-nearby-pois').textContent).toContain('Bahnhofbrücke');
+
+    fireEvent.click(screen.getByTestId('open-darkmatter-pip-btn'));
+    expect(onOpenPip).toHaveBeenCalledTimes(1);
 
     fireEvent.change(screen.getByTestId('aither-command-input'), {
       target: { value: 'Walk to Golden Gate Bridge' },
@@ -224,6 +231,12 @@ describe('AitherGeoPinPopupBody', () => {
       expect.stringContaining('/aither/command'),
       expect.objectContaining({ method: 'POST' }),
     );
+
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    fireEvent.click(screen.getByTestId('aither-command-cancel'));
+    await waitFor(() => {
+      expect(onCommandCancelled).toHaveBeenCalledWith('aither');
+    });
   });
 });
 

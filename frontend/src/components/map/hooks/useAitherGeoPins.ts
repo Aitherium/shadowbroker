@@ -16,8 +16,10 @@ import {
   AITHER_TOWN_STREAM_URL,
   AITHER_TWIN_DROPPED_EVENT,
   applyDroppedPinOptimistic,
+  applyLocalCancelCommandOptimistic,
   applyLocalCommandOptimistic,
   applyTwinCommandUpdate,
+  applyTwinDialogueUpdate,
   applyTwinPresenceUpdate,
   applyTwinReactionUpdate,
   applyWorldPulseUpdate,
@@ -26,12 +28,19 @@ import {
   pinsToGeoJSON,
   pinsToTrailsGeoJSON,
   sanitizeAitherGeoPinsPayload,
+  sanitizeAitherText,
   setAitherGeoPinsCount,
   type AitherActiveCommand,
   type AitherGeoPin,
 } from '@/lib/aitherGeoPins';
 
 export type AitherStreamStatus = 'idle' | 'connecting' | 'live' | 'degraded';
+
+export interface AitherArrivalNotice {
+  handle: string;
+  label: string;
+  ts: number;
+}
 
 export interface AitherGeoPinsState {
   pins: AitherGeoPin[];
@@ -43,8 +52,13 @@ export interface AitherGeoPinsState {
   streamStatus: AitherStreamStatus;
   error: string | null;
   updatedAt: string | null;
+  arrivalNotice: AitherArrivalNotice | null;
+  dismissArrivalNotice: () => void;
   applyLocalDrop: (pin: AitherGeoPin) => void;
   applyLocalCommand: (handle: string, command: AitherActiveCommand) => void;
+  applyLocalCancelCommand: (handle: string) => void;
+  applyPipPose: (payload: Record<string, unknown>) => void;
+  applyPipReaction: (payload: Record<string, unknown>) => void;
 }
 
 const POLL_INTERVAL_MS = 60_000;
@@ -67,6 +81,15 @@ export function useAitherGeoPins(enabled: boolean): AitherGeoPinsState {
   const [streamStatus, setStreamStatus] = useState<AitherStreamStatus>('idle');
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+  const [arrivalNotice, setArrivalNotice] = useState<AitherArrivalNotice | null>(null);
+
+  const dismissArrivalNotice = useCallback(() => setArrivalNotice(null), []);
+
+  useEffect(() => {
+    if (!arrivalNotice) return;
+    const t = setTimeout(() => setArrivalNotice(null), 6500);
+    return () => clearTimeout(t);
+  }, [arrivalNotice]);
 
   const applyLocalDrop = useCallback((dropped: AitherGeoPin) => {
     setPins((prev) => {
@@ -78,6 +101,18 @@ export function useAitherGeoPins(enabled: boolean): AitherGeoPinsState {
 
   const applyLocalCommand = useCallback((handle: string, command: AitherActiveCommand) => {
     setPins((prev) => applyLocalCommandOptimistic(prev, handle, command));
+  }, []);
+
+  const applyLocalCancelCommand = useCallback((handle: string) => {
+    setPins((prev) => applyLocalCancelCommandOptimistic(prev, handle));
+  }, []);
+
+  const applyPipPose = useCallback((payload: Record<string, unknown>) => {
+    setPins((prev) => applyTwinPresenceUpdate(prev, payload));
+  }, []);
+
+  const applyPipReaction = useCallback((payload: Record<string, unknown>) => {
+    setPins((prev) => applyTwinReactionUpdate(prev, payload));
   }, []);
 
   useEffect(() => {
@@ -189,9 +224,34 @@ export function useAitherGeoPins(enabled: boolean): AitherGeoPinsState {
         es.addEventListener('twin.command', (ev) => {
           if (cancelled) return;
           try {
-            const payload = JSON.parse((ev as MessageEvent<string>).data);
+            const payload = JSON.parse((ev as MessageEvent<string>).data) as Record<string, unknown>;
             setStreamStatus('live');
             setPins((prev) => applyTwinCommandUpdate(prev, payload));
+            const st = sanitizeAitherText(payload?.status, 24).toLowerCase();
+            if (st === 'arrived' && typeof payload?.handle === 'string') {
+              const handle = sanitizeAitherText(payload.handle, 48).toLowerCase();
+              const label =
+                sanitizeAitherText(
+                  payload.target_label ||
+                    (payload.command as Record<string, unknown> | undefined)?.target_label ||
+                    payload.instruction,
+                  96,
+                ) || 'destination';
+              if (handle) {
+                setArrivalNotice({ handle, label, ts: Date.now() });
+              }
+            }
+          } catch {
+            /* ignore malformed frame */
+          }
+        });
+
+        es.addEventListener('twin.dialogue', (ev) => {
+          if (cancelled) return;
+          try {
+            const payload = JSON.parse((ev as MessageEvent<string>).data);
+            setStreamStatus('live');
+            setPins((prev) => applyTwinDialogueUpdate(prev, payload));
           } catch {
             /* ignore malformed frame */
           }
@@ -263,7 +323,12 @@ export function useAitherGeoPins(enabled: boolean): AitherGeoPinsState {
     streamStatus,
     error,
     updatedAt,
+    arrivalNotice,
+    dismissArrivalNotice,
     applyLocalDrop,
     applyLocalCommand,
+    applyLocalCancelCommand,
+    applyPipPose,
+    applyPipReaction,
   };
 }

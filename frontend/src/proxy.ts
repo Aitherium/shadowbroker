@@ -16,7 +16,7 @@ import { NextRequest, NextResponse } from 'next/server';
  */
 const AGENT_LOOPBACK_ORIGINS = 'http://127.0.0.1:9001 http://127.0.0.1:8090 http://127.0.0.1:11434';
 
-function buildCsp(nonce: string, strictScripts = false): string {
+export function buildCsp(nonce: string, strictScripts = false): string {
   const isDev = process.env.NODE_ENV !== 'production';
   const scriptSrc = isDev
     ? "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://www.openaw.org"
@@ -35,7 +35,7 @@ function buildCsp(nonce: string, strictScripts = false): string {
     "object-src 'none'",
     "worker-src 'self' blob:",
     "child-src 'self' blob:",
-    "frame-src 'self' https://video.ibm.com https://ustream.tv https://www.ustream.tv https://t.me",
+    "frame-src 'self' https://town.aitherium.com https://video.ibm.com https://ustream.tv https://www.ustream.tv https://t.me",
     "media-src 'self' blob:",
     // Aitherium surfaces (Veil at aitherium.com / app.aitherium.com) frame the
     // board as a window; everything else stays refused. CSP replaces
