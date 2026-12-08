@@ -100,10 +100,14 @@ _SEVERITY_RANK: dict[str, int] = {
 }
 
 _state_lock = threading.RLock()
+_persist_lock = threading.Lock()
+_sweep_run_lock = threading.Lock()
 _latest_sweep: dict[str, Any] | None = None
 _ingested_receipts: list[dict[str, Any]] = []
 _prospector_deployments: list[dict[str, Any]] = []
 _loaded_from_disk = False
+_binary_meta_cache: tuple[str, int, int, dict[str, Any]] | None = None
+_pin_sync_meta: dict[str, Any] = {"layer_id": None, "pin_count": 0}
 _sweeper_stop = threading.Event()
 _sweeper_thread: threading.Thread | None = None
 
@@ -152,18 +156,46 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
         logger.warning("Failed to persist %s: %s", path.name, exc)
 
 
+def is_state_loaded() -> bool:
+    return _loaded_from_disk
+
+
+def ensure_microsec_loaded() -> None:
+    _ensure_loaded()
+
+
+def _snapshot_state_nonblocking() -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[dict[str, Any]]]:
+    """Read-safe non-blocking state snapshot matching ShadowBroker's health.py pattern.
+
+    Never stalls the uvicorn asyncio event loop behind writers or disk persistence.
+    """
+    acquired = _state_lock.acquire(blocking=False)
+    try:
+        sweep = _latest_sweep
+        receipts = list(_ingested_receipts)
+        prospectors = list(_prospector_deployments)
+        return sweep, receipts, prospectors
+    finally:
+        if acquired:
+            _state_lock.release()
+
+
 def _ensure_loaded() -> None:
     global _latest_sweep, _ingested_receipts, _prospector_deployments, _loaded_from_disk
-    with _state_lock:
+    if _loaded_from_disk:
+        return
+    with _persist_lock:
         if _loaded_from_disk:
             return
-        _loaded_from_disk = True
+        loaded_receipts: list[dict[str, Any]] = []
+        loaded_sweep: dict[str, Any] | None = None
+        loaded_prospectors: list[dict[str, Any]] = []
         rf = _receipts_file()
         if rf.is_file():
             try:
                 loaded = json.loads(rf.read_text(encoding="utf-8"))
                 if isinstance(loaded, list):
-                    _ingested_receipts = loaded[:_MAX_RECEIPT_BUNDLES]
+                    loaded_receipts = loaded[:_MAX_RECEIPT_BUNDLES]
             except (OSError, ValueError) as exc:
                 logger.warning("Could not load %s: %s", rf.name, exc)
         sf = _latest_sweep_file()
@@ -171,7 +203,7 @@ def _ensure_loaded() -> None:
             try:
                 loaded = json.loads(sf.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict):
-                    _latest_sweep = loaded
+                    loaded_sweep = loaded
             except (OSError, ValueError) as exc:
                 logger.warning("Could not load %s: %s", sf.name, exc)
         pf = _prospectors_file()
@@ -179,19 +211,26 @@ def _ensure_loaded() -> None:
             try:
                 loaded = json.loads(pf.read_text(encoding="utf-8"))
                 if isinstance(loaded, list):
-                    _prospector_deployments = loaded[:_MAX_PROSPECTORS]
+                    loaded_prospectors = loaded[:_MAX_PROSPECTORS]
             except (OSError, ValueError) as exc:
                 logger.warning("Could not load %s: %s", pf.name, exc)
+        with _state_lock:
+            _ingested_receipts = loaded_receipts
+            _latest_sweep = loaded_sweep
+            _prospector_deployments = loaded_prospectors
+            _loaded_from_disk = True
 
 
 def reset_state_for_tests() -> None:
     """Reset in-memory caches (for unit tests with isolated data dirs)."""
-    global _latest_sweep, _ingested_receipts, _prospector_deployments, _loaded_from_disk
+    global _latest_sweep, _ingested_receipts, _prospector_deployments, _loaded_from_disk, _binary_meta_cache, _pin_sync_meta
     with _state_lock:
         _latest_sweep = None
         _ingested_receipts = []
         _prospector_deployments = []
         _loaded_from_disk = False
+        _binary_meta_cache = None
+        _pin_sync_meta = {"layer_id": None, "pin_count": 0}
 
 
 def _sanitize_meta_token(value: str, fallback: str, max_len: int = 48) -> str:
@@ -291,6 +330,7 @@ def _inspect_elf64_static(raw: bytes) -> dict[str, Any]:
 
 
 def inspect_microsec_binary() -> dict[str, Any]:
+    global _binary_meta_cache
     bin_path = resolve_microsec_binary()
     if bin_path is None:
         return {
@@ -302,15 +342,26 @@ def inspect_microsec_binary() -> dict[str, Any]:
             "has_pt_interp": False,
             "has_pt_dynamic": False,
         }
+    path_str = str(bin_path)
+    try:
+        st = bin_path.stat()
+        cached = _binary_meta_cache
+        if cached is not None and cached[0] == path_str and cached[1] == st.st_mtime_ns and cached[2] == st.st_size:
+            return dict(cached[3])
+    except OSError:
+        st = None
     raw = bin_path.read_bytes()
     elf_info = _inspect_elf64_static(raw)
-    return {
+    meta = {
         "available": True,
-        "path": str(bin_path),
+        "path": path_str,
         "binary_bytes": len(raw),
         "binary_sha256": hashlib.sha256(raw).hexdigest(),
         **elf_info,
     }
+    if st is not None:
+        _binary_meta_cache = (path_str, st.st_mtime_ns, st.st_size, dict(meta))
+    return meta
 
 
 def invoke_microsec_binary(
@@ -1043,6 +1094,8 @@ def _sync_pins_locked(
         })
 
     count = ai_pin_store.replace_layer_pins(layer_id, pins)
+    global _pin_sync_meta
+    _pin_sync_meta = {"layer_id": layer_id, "pin_count": count}
     return {"synced": True, "pin_count": count, "layer_id": layer_id}
 
 
@@ -1051,6 +1104,7 @@ def run_live_osint_sweep(
     limit: int = _DEFAULT_SWEEP_LIMIT,
     sources: list[str] | None = None,
     sync_pins: bool = True,
+    max_wall_s: float | None = None,
 ) -> dict[str, Any]:
     """Execute a live zero-libc awzeal_microsec sweep over ShadowBroker OSINT feeds."""
     _ensure_loaded()
@@ -1071,8 +1125,18 @@ def run_live_osint_sweep(
     exec_us_list: list[int] = []
 
     # Run sequentially to preserve exact deterministic mem_chain_sha256 linking
-    # (at ~1-2 ms/process, 48 events finish in ~80 ms total).
+    # (at ~1-2 ms/process, 48 events finish in ~80 ms total). Respect optional
+    # max_wall_s so background sweeps never monopolize threads under host I/O pressure.
     for idx, ev in enumerate(candidates, start=1):
+        if max_wall_s is not None and idx > 1 and (time.perf_counter() - t0) >= max_wall_s:
+            logger.warning(
+                "awzeal_microsec sweep %s hit %.1fs wall budget after %d/%d items; committing partial sweep",
+                sweep_id,
+                max_wall_s,
+                len(verdicts),
+                len(candidates),
+            )
+            break
         agent_id = f"sb-{idx:04d}"
         v = invoke_microsec_binary(
             ev["microsec_input"],
@@ -1144,8 +1208,12 @@ def run_live_osint_sweep(
     global _latest_sweep
     with _state_lock:
         _latest_sweep = sweep_record
+        receipts_snap = list(_ingested_receipts)
+        prospectors_snap = list(_prospector_deployments)
+
+    with _persist_lock:
         _atomic_write_json(_latest_sweep_file(), sweep_record)
-        pin_sync = _sync_pins_locked(_latest_sweep, _ingested_receipts, _prospector_deployments) if sync_pins else {
+        pin_sync = _sync_pins_locked(sweep_record, receipts_snap, prospectors_snap) if sync_pins else {
             "synced": False,
             "pin_count": 0,
             "layer_id": None,
@@ -1264,8 +1332,13 @@ def ingest_signed_receipts(
         ]
         _ingested_receipts.insert(0, bundle_entry)
         del _ingested_receipts[_MAX_RECEIPT_BUNDLES:]
-        _atomic_write_json(_receipts_file(), _ingested_receipts)
-        pin_sync = _sync_pins_locked(_latest_sweep, _ingested_receipts, _prospector_deployments) if sync_pins else {
+        sweep_snap = _latest_sweep
+        receipts_snap = list(_ingested_receipts)
+        prospectors_snap = list(_prospector_deployments)
+
+    with _persist_lock:
+        _atomic_write_json(_receipts_file(), receipts_snap)
+        pin_sync = _sync_pins_locked(sweep_snap, receipts_snap, prospectors_snap) if sync_pins else {
             "synced": False,
             "pin_count": 0,
             "layer_id": None,
@@ -1716,8 +1789,13 @@ def deploy_prospector(
         ]
         _prospector_deployments.insert(0, deployment_record)
         del _prospector_deployments[_MAX_PROSPECTORS:]
-        _atomic_write_json(_prospectors_file(), _prospector_deployments)
-        pin_sync = _sync_pins_locked(_latest_sweep, _ingested_receipts, _prospector_deployments) if sync_pins else {
+        sweep_snap = _latest_sweep
+        receipts_snap = list(_ingested_receipts)
+        prospectors_snap = list(_prospector_deployments)
+
+    with _persist_lock:
+        _atomic_write_json(_prospectors_file(), prospectors_snap)
+        pin_sync = _sync_pins_locked(sweep_snap, receipts_snap, prospectors_snap) if sync_pins else {
             "synced": False,
             "pin_count": 0,
             "layer_id": None,
@@ -1751,8 +1829,9 @@ def deploy_prospector_batch(
         )
         deployed.append(res["deployment"])
 
-    with _state_lock:
-        pin_sync = _sync_pins_locked(_latest_sweep, _ingested_receipts, _prospector_deployments) if sync_pins else {
+    sweep_snap, receipts_snap, prospectors_snap = _snapshot_state_nonblocking()
+    with _persist_lock:
+        pin_sync = _sync_pins_locked(sweep_snap, receipts_snap, prospectors_snap) if sync_pins else {
             "synced": False,
             "pin_count": 0,
             "layer_id": None,
@@ -1776,8 +1855,7 @@ def deploy_prospector_batch(
 
 def get_prospector_deployments() -> dict[str, Any]:
     _ensure_loaded()
-    with _state_lock:
-        deps = list(_prospector_deployments)
+    _, _, deps = _snapshot_state_nonblocking()
     total_agents = sum(int(d.get("agent_count") or 0) for d in deps)
     return {
         "ok": True,
@@ -1797,11 +1875,16 @@ def recall_prospector(deployment_id: str) -> dict[str, Any]:
             d for d in _prospector_deployments if d.get("deployment_id") != deployment_id
         ]
         removed = before - len(_prospector_deployments)
-        if removed:
-            _atomic_write_json(_prospectors_file(), _prospector_deployments)
-            pin_sync = _sync_pins_locked(_latest_sweep, _ingested_receipts, _prospector_deployments)
-        else:
-            pin_sync = {"synced": False, "pin_count": 0, "layer_id": None}
+        sweep_snap = _latest_sweep
+        receipts_snap = list(_ingested_receipts)
+        prospectors_snap = list(_prospector_deployments)
+
+    if removed:
+        with _persist_lock:
+            _atomic_write_json(_prospectors_file(), prospectors_snap)
+            pin_sync = _sync_pins_locked(sweep_snap, receipts_snap, prospectors_snap)
+    else:
+        pin_sync = {"synced": False, "pin_count": 0, "layer_id": None}
     return {"ok": removed > 0, "removed": removed, "deployment_id": deployment_id, "pin_sync": pin_sync}
 
 
@@ -1813,10 +1896,7 @@ def get_microsec_status() -> dict[str, Any]:
     _ensure_loaded()
     bin_info = inspect_microsec_binary()
     signer = _get_shadowbroker_signer()
-    with _state_lock:
-        sweep = _latest_sweep
-        receipts = list(_ingested_receipts)
-        prospectors = list(_prospector_deployments)
+    sweep, receipts, prospectors = _snapshot_state_nonblocking()
 
     total_verified_agents = sum(
         int(((r.get("awseal") or {}).get("meta") or {}).get("total_agents") or 0)
@@ -1827,18 +1907,29 @@ def get_microsec_status() -> dict[str, Any]:
         for r in receipts
     )
 
-    pin_count = 0
-    layer_id = None
-    try:
-        from services import ai_pin_store
+    pin_meta = _pin_sync_meta
+    pin_count = int(pin_meta.get("pin_count") or 0)
+    layer_id = pin_meta.get("layer_id")
+    if layer_id is None:
+        try:
+            from services import ai_pin_store
 
-        for layer in ai_pin_store.get_layers():
-            if layer.get("source") == PIN_LAYER_SOURCE or layer.get("name") == PIN_LAYER_NAME:
-                layer_id = layer.get("id")
-                pin_count = int(layer.get("pin_count") or 0)
-                break
-    except Exception:
-        pass
+            lock = getattr(ai_pin_store, "_lock", None)
+            acquired = lock.acquire(blocking=False) if lock is not None else False
+            if lock is None or acquired:
+                try:
+                    layers_src = getattr(ai_pin_store, "_layers", None)
+                    if isinstance(layers_src, list):
+                        for layer in layers_src:
+                            if layer.get("source") == PIN_LAYER_SOURCE or layer.get("name") == PIN_LAYER_NAME:
+                                layer_id = layer.get("id")
+                                pin_count = int(layer.get("pin_count") or 0)
+                                break
+                finally:
+                    if acquired:
+                        lock.release()
+        except Exception:
+            pass
 
     return {
         "ok": True,
@@ -1904,9 +1995,8 @@ def get_microsec_feed(
     limit: int = 100,
 ) -> dict[str, Any]:
     _ensure_loaded()
-    with _state_lock:
-        sweep = dict(_latest_sweep) if _latest_sweep else None
-        receipts = list(_ingested_receipts)
+    sweep_ref, receipts, _ = _snapshot_state_nonblocking()
+    sweep = dict(sweep_ref) if sweep_ref else None
 
     if sweep is None:
         return {
@@ -1958,8 +2048,7 @@ def get_microsec_feed(
 
 def get_ingested_receipts() -> dict[str, Any]:
     _ensure_loaded()
-    with _state_lock:
-        receipts = list(_ingested_receipts)
+    _, receipts, _ = _snapshot_state_nonblocking()
     return {
         "ok": True,
         "schema": SCHEMA_VERSION,
@@ -1975,10 +2064,8 @@ def build_microsec_geojson(
 ) -> dict[str, Any]:
     """Return RFC 7946 GeoJSON FeatureCollection for MapLibre / Swarm100K world map."""
     _ensure_loaded()
-    with _state_lock:
-        sweep = dict(_latest_sweep) if _latest_sweep else None
-        receipts = list(_ingested_receipts)
-        prospectors = list(_prospector_deployments)
+    sweep_ref, receipts, prospectors = _snapshot_state_nonblocking()
+    sweep = dict(sweep_ref) if sweep_ref else None
 
     features: list[dict[str, Any]] = []
 
@@ -2180,24 +2267,38 @@ def start_microsec_background_sweeper() -> None:
     _sweeper_stop.clear()
 
     def _loop() -> None:
+        # Pre-warm persisted receipts/prospectors/sweep + binary metadata off the event loop
+        try:
+            _ensure_loaded()
+            inspect_microsec_binary()
+        except Exception as exc:
+            logger.warning("awzeal_microsec pre-warm failed (non-fatal): %s", exc)
         # Wait briefly for seed_startup_caches() & initial fetchers to populate
         startup_delay = float(os.environ.get("AWZEAL_MICROSEC_STARTUP_DELAY_S", "10") or 0)
         if startup_delay > 0 and _sweeper_stop.wait(startup_delay):
             return
+        max_wall_s = float(os.environ.get("AWZEAL_MICROSEC_BG_MAX_WALL_S", "25") or 25.0)
         while not _sweeper_stop.is_set():
-            try:
-                if resolve_microsec_binary() is not None:
-                    res = run_live_osint_sweep(limit=_DEFAULT_SWEEP_LIMIT, sync_pins=True)
-                    logger.info(
-                        "awzeal_microsec sweep=%s triaged=%d wall=%.1fms mean=%sus merkle=%s",
-                        res["sweep_id"],
-                        res["total_triaged"],
-                        res["wall_ms"],
-                        res["mean_exec_us"],
-                        str(res["merkle_root"])[:16],
-                    )
-            except Exception as exc:
-                logger.warning("Background awzeal_microsec sweep failed (non-fatal): %s", exc)
+            if _sweep_run_lock.acquire(blocking=False):
+                try:
+                    if resolve_microsec_binary() is not None:
+                        res = run_live_osint_sweep(
+                            limit=_DEFAULT_SWEEP_LIMIT,
+                            sync_pins=True,
+                            max_wall_s=max_wall_s,
+                        )
+                        logger.info(
+                            "awzeal_microsec sweep=%s triaged=%d wall=%.1fms mean=%sus merkle=%s",
+                            res["sweep_id"],
+                            res["total_triaged"],
+                            res["wall_ms"],
+                            res["mean_exec_us"],
+                            str(res["merkle_root"])[:16],
+                        )
+                except Exception as exc:
+                    logger.warning("Background awzeal_microsec sweep failed (non-fatal): %s", exc)
+                finally:
+                    _sweep_run_lock.release()
             if _sweeper_stop.wait(interval_s):
                 break
 

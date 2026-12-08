@@ -36,11 +36,13 @@ from services.microsec_swarm import (
     build_microsec_geojson,
     deploy_prospector,
     deploy_prospector_batch,
+    ensure_microsec_loaded,
     get_ingested_receipts,
     get_microsec_feed,
     get_microsec_status,
     get_prospector_deployments,
     ingest_signed_receipts,
+    is_state_loaded,
     recall_prospector,
     run_live_osint_sweep,
     triage_single_payload,
@@ -132,9 +134,15 @@ class MicrosecProspectRequest(BaseModel):
 # Public read-safe endpoints (SHADOWBROKER_PUBLIC_READ_ROUTES)
 # ---------------------------------------------------------------------------
 
+async def _ensure_loaded_async() -> None:
+    if not is_state_loaded():
+        await asyncio.to_thread(ensure_microsec_loaded)
+
+
 @router.get("/status", dependencies=[Depends(require_public_read_or_local_operator)])
 @limiter.limit("60/minute")
 async def microsec_status(request: Request) -> dict[str, Any]:
+    await _ensure_loaded_async()
     return get_microsec_status()
 
 
@@ -146,6 +154,7 @@ async def microsec_feed(
     source_layer: str = Query(default="", max_length=32),
     limit: int = Query(default=100, ge=1, le=500),
 ) -> dict[str, Any]:
+    await _ensure_loaded_async()
     return get_microsec_feed(severity=severity, source_layer=source_layer, limit=limit)
 
 
@@ -156,18 +165,21 @@ async def microsec_geojson(
     min_score: int = Query(default=0, ge=0, le=100),
     include_receipts: bool = Query(default=True),
 ) -> dict[str, Any]:
+    await _ensure_loaded_async()
     return build_microsec_geojson(min_score=min_score, include_receipts=include_receipts)
 
 
 @router.get("/receipts", dependencies=[Depends(require_public_read_or_local_operator)])
 @limiter.limit("60/minute")
 async def microsec_receipts(request: Request) -> dict[str, Any]:
+    await _ensure_loaded_async()
     return get_ingested_receipts()
 
 
 @router.get("/prospectors", dependencies=[Depends(require_public_read_or_local_operator)])
 @limiter.limit("60/minute")
 async def microsec_prospectors(request: Request) -> dict[str, Any]:
+    await _ensure_loaded_async()
     return get_prospector_deployments()
 
 

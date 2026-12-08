@@ -362,3 +362,37 @@ def test_prospector_class_global_deployment_and_recall(isolated_env: Path):
         rd = client.delete(f"/api/microsec/prospectors/{dep['deployment_id']}", headers=headers)
         assert rd.status_code == 200
         assert client.get("/api/microsec/prospectors").json()["count"] == 0
+
+
+def test_nonblocking_reads_binary_cache_and_wall_budget(isolated_env: Path, monkeypatch: pytest.MonkeyPatch):
+    if _find_test_binary() is None:
+        pytest.skip("awzeal_microsec static ELF not present on this test host")
+
+    # 1. inspect_microsec_binary() caches by (path, mtime_ns, size) — zero redundant disk reads
+    first = microsec_swarm.inspect_microsec_binary()
+    assert first["available"] is True
+    assert first["elf_static_zero_libc"] is True
+    with patch.object(Path, "read_bytes", side_effect=AssertionError("binary re-read despite unchanged mtime/size")):
+        second = microsec_swarm.inspect_microsec_binary()
+    assert second["binary_sha256"] == first["binary_sha256"]
+
+    # 2. Seed multiple events and verify max_wall_s cleanly caps sweep runtime
+    with _data_lock:
+        latest_data["cyber_threats"] = {
+            "threats": [
+                {"id": f"CVE-2026-99{i:02d}", "title": f"Test CVE {i}", "severity": "critical", "lat": 37.35, "lng": -121.95}
+                for i in range(6)
+            ]
+        }
+    res = microsec_swarm.run_live_osint_sweep(limit=6, sync_pins=True, max_wall_s=0.00001)
+    assert res["total_triaged"] == 1
+    assert res["signature"]["alg"] == "ed25519"
+
+    # 3. All 5 public read helpers stay completely non-blocking even while _persist_lock is held
+    microsec_swarm.ensure_microsec_loaded()
+    with microsec_swarm._persist_lock:
+        assert microsec_swarm.get_microsec_status()["ok"] is True
+        assert microsec_swarm.get_microsec_feed()["ok"] is True
+        assert microsec_swarm.get_ingested_receipts()["ok"] is True
+        assert microsec_swarm.get_prospector_deployments()["ok"] is True
+        assert microsec_swarm.build_microsec_geojson()["type"] == "FeatureCollection"
