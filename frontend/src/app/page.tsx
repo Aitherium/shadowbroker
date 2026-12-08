@@ -16,6 +16,7 @@ import AitherWorldsDrawer, {
   type AitherWorldMapPickPurpose,
   type AitherWorldPickedCoords,
 } from '@/components/AitherWorldsDrawer';
+import ImfDossiersDrawer, { ImfDossiersButton } from '@/components/ImfDossiersDrawer';
 import {
   AITHER_EXPLORE_SESSION_EVENT,
   getCachedExploreSession,
@@ -265,6 +266,7 @@ function DashboardInner() {
     void checkBackendSentinelStatus();
   }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [dossiersOpen, setDossiersOpen] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
@@ -414,6 +416,7 @@ function DashboardInner() {
     openLegend: () => setLegendOpen((p) => !p),
     openShortcuts: () => setShortcutsOpen((p) => !p),
     deselectEntity: () => {
+      if (dossiersOpen) { setDossiersOpen(false); return; }
       if (shortcutsOpen) { setShortcutsOpen(false); return; }
       if (settingsOpen) { setSettingsOpen(false); return; }
       if (legendOpen) { setLegendOpen(false); return; }
@@ -777,11 +780,22 @@ function DashboardInner() {
                   {t('brand.subtitle')}
                 </span>
               </div>
+              <div className="sm:hidden flex items-center gap-1 ml-1">
+                <ImfDossiersButton
+                  compact
+                  open={dossiersOpen}
+                  onClick={() => setDossiersOpen((v) => !v)}
+                />
+              </div>
               <div className="hidden sm:flex items-center gap-1.5">
                 <UniverseTravel />
                 <AitherWorldsButton
                   open={worldsOpen}
                   onClick={() => setWorldsOpen((v) => !v)}
+                />
+                <ImfDossiersButton
+                  open={dossiersOpen}
+                  onClick={() => setDossiersOpen((v) => !v)}
                 />
                 {exploreSession.canControlAny && (
                   <button
@@ -1504,6 +1518,13 @@ function DashboardInner() {
             setWorldsOpen(false);
           }}
           onClearPickedCoords={() => setPickedWorldCoords(null)}
+        />
+
+        {/* SHADOWBROKER IMF INTELLIGENCE DOSSIERS DRAWER */}
+        <ImfDossiersDrawer
+          open={dossiersOpen}
+          onOpenChange={setDossiersOpen}
+          onFlyTo={(lat, lng, zoom) => setFlyToLocation({ lat, lng, zoom: zoom ?? 9, ts: Date.now() })}
         />
 
         {/* BACKEND DISCONNECTED BANNER */}

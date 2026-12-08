@@ -76,7 +76,12 @@ function isPrivilegedApiPath(pathname: string): boolean {
     path === '/api/sar/aois' ||
     path.startsWith('/api/sar/aois/') ||
     path === '/api/aither-worlds' ||
-    path.startsWith('/api/aither-worlds/')
+    path.startsWith('/api/aither-worlds/') ||
+    path === '/api/dossiers' ||
+    (path.startsWith('/api/dossiers/') &&
+      !path.startsWith('/api/dossiers/drop/') &&
+      path !== '/api/dossiers/status' &&
+      path !== '/api/dossiers/console')
   );
 }
 

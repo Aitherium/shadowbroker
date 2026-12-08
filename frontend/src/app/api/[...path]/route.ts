@@ -78,6 +78,14 @@ function isSensitiveProxyPath(pathSegments: string[]): boolean {
   if (pathSegments[0] === 'settings') return true;
   if (pathSegments[0] === 'aither-comms') return true;
   if (pathSegments[0] === 'microsec') return true;
+  if (
+    pathSegments[0] === 'dossiers' &&
+    pathSegments[1] !== 'drop' &&
+    pathSegments[1] !== 'status' &&
+    pathSegments[1] !== 'console'
+  ) {
+    return true;
+  }
   if (joined === 'mesh/infonet/ingest') return true;
   if (joined === 'mesh/infonet/swarm/join') return true;
   if (joined === 'mesh/meshtastic/send') return true;
