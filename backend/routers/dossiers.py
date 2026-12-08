@@ -108,15 +108,29 @@ def _public_base_url(request: Request) -> str:
 async def require_dossier_operator(request: Request) -> None:
     """Fail-closed operator auth accepting:
       1. Authorization: Bearer <ADMIN_KEY> (used by browser console through Next.js proxy)
-      2. ShadowBroker agent HMAC-SHA256 (X-SB-Timestamp, X-SB-Nonce, X-SB-Signature via OPENCLAW_HMAC_SECRET)
-      3. Standard ShadowBroker require_local_operator (X-Admin-Key)
+      2. Active AWIAM session (X-Awiam-Session or Authorization: Bearer awiam:<token>) — instant revocation
+      3. ShadowBroker agent HMAC-SHA256 (X-SB-Timestamp, X-SB-Nonce, X-SB-Signature via OPENCLAW_HMAC_SECRET)
+      4. Standard ShadowBroker require_local_operator (X-Admin-Key)
     """
     admin_key = (_current_admin_key() or os.environ.get("ADMIN_KEY", "") or "").strip()
     auth_hdr = (request.headers.get("authorization") or "").strip()
-    if admin_key and auth_hdr.lower().startswith("bearer "):
+    if admin_key and auth_hdr.lower().startswith("bearer ") and not auth_hdr.lower().startswith("bearer awiam:"):
         presented = auth_hdr[7:].strip()
         if presented and hmac.compare_digest(presented.encode("utf-8"), admin_key.encode("utf-8")):
             return
+
+    awiam_tok = (request.headers.get("x-awiam-session") or "").strip()
+    if not awiam_tok and auth_hdr.lower().startswith("bearer awiam:"):
+        awiam_tok = auth_hdr[13:].strip()
+    if awiam_tok:
+        try:
+            from services.awstack_service import iam_resolve_session
+
+            res = iam_resolve_session(awiam_tok)
+            if res.get("ok") and str(res.get("role") or "").lower() in ("operator", "admin", "analyst"):
+                return
+        except Exception:
+            pass
 
     hmac_secret = (os.environ.get("OPENCLAW_HMAC_SECRET", "") or os.environ.get("SHADOWBROKER_HMAC_SECRET", "")).strip()
     sb_ts = (request.headers.get("x-sb-timestamp") or "").strip()

@@ -1128,6 +1128,47 @@ def compile_and_seal_dossier(
     zip_bytes = zip_buf.getvalue()
     _atomic_write_bytes(dossier_dir / zip_name, zip_bytes)
 
+    # Pure sealed_payload/ directory -> canonical awseal.sign() + awshare.publish() + awdit.append()
+    awseal_dir_res: dict[str, Any] = {}
+    awshare_bundle_res: dict[str, Any] = {}
+    try:
+        from services import awstack_service as _aw
+
+        sealed_dir = dossier_dir / "sealed_payload"
+        if sealed_dir.exists():
+            shutil.rmtree(sealed_dir, ignore_errors=True)
+        sealed_dir.mkdir(parents=True, exist_ok=True)
+        (sealed_dir / "briefing.html").write_bytes(offline_html)
+        (sealed_dir / "BRIEFING.md").write_bytes(md_bytes)
+        (sealed_dir / "dossier.json").write_bytes(core_json_bytes)
+        if audio_bytes:
+            (sealed_dir / f"briefing_tape.{audio_fmt_clean}").write_bytes(audio_bytes)
+
+        awseal_dir_res = _aw.awseal_sign_directory(
+            sealed_dir,
+            subject=safe_code,
+            meta={"dossier_id": dossier_id, "merkle_root": merkle_root, "verdict": dossier_doc["verdict"]},
+        )
+        bundle_slug = f"{safe_code.lower()}-{dossier_id[-8:]}"
+        awshare_bundle_res = _aw.awshare_publish_directory(
+            sealed_dir,
+            bundle_name=bundle_slug,
+            meta={"dossier_id": dossier_id, "codename": safe_code, "verdict": dossier_doc["verdict"]},
+        )
+        _aw.audit_record(
+            "dossier.sealed",
+            dossier_id=dossier_id,
+            codename=safe_code,
+            verdict=dossier_doc["verdict"],
+            confidence=dossier_doc["confidence"],
+            merkle_root=merkle_root,
+            awseal_tree_digest=awseal_dir_res.get("tree_digest", ""),
+            awshare_bundle=awshare_bundle_res.get("name", ""),
+            has_audio=bool(audio_bytes),
+        )
+    except Exception as exc:
+        logger.warning("Optional awstack seal/share/audit hook skipped: %s", exc)
+
     # Register in index + sync globe pins + mint initial drop link
     with _LOCK:
         idx = _load_index()
@@ -1147,6 +1188,9 @@ def compile_and_seal_dossier(
             "zip_name": zip_name,
             "zip_bytes": len(zip_bytes),
             "geo_targets": dossier_doc["geo_targets"],
+            "awseal_tree_digest": awseal_dir_res.get("tree_digest", ""),
+            "awseal_pubkey": awseal_dir_res.get("public_key", ""),
+            "awshare_bundle": awshare_bundle_res.get("name", ""),
             "shredded": False,
         }
         # Trim oldest if exceeding cap
@@ -1182,6 +1226,8 @@ def compile_and_seal_dossier(
         "swarm_collectors": len(swarm_list),
         "findings_count": len(findings_list),
         "globe_sync": globe_sync,
+        "awseal_canonical": awseal_dir_res,
+        "awshare_bundle": awshare_bundle_res,
         "drop": initial_drop,
     }
 
@@ -1323,6 +1369,17 @@ def burn_drop_token(token: str, reason: str = "RECIPIENT SELF-DESTRUCT EXECUTED"
         drop_rec["burn_reason"] = reason
         drop_rec["burn_receipt_sha256"] = receipt
         _save_index(idx)
+        try:
+            from services.awstack_service import audit_record
+            audit_record(
+                "dossier.burned",
+                dossier_id=drop_rec.get("dossier_id"),
+                codename=drop_rec.get("codename"),
+                reason=reason,
+                burn_receipt_sha256=receipt,
+            )
+        except Exception:
+            pass
         return {
             "ok": True,
             "burned": True,
@@ -1356,6 +1413,11 @@ def shred_dossier(dossier_id: str) -> dict[str, Any]:
     dossier_dir = _data_root() / dossier_id
     if dossier_dir.exists():
         shutil.rmtree(dossier_dir, ignore_errors=True)
+    try:
+        from services.awstack_service import audit_record
+        audit_record("dossier.shredded", dossier_id=dossier_id)
+    except Exception:
+        pass
     return {"ok": True, "shredded": True, "dossier_id": dossier_id, "globe_sync": globe_sync}
 
 

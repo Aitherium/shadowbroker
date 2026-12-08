@@ -395,6 +395,7 @@ infonet_router = _load_optional_router("routers.infonet")
 aither_comms_router = _load_optional_router("routers.aither_comms")
 microsec_swarm_router = _load_optional_router("routers.microsec_swarm")
 dossiers_router = _load_optional_router("routers.dossiers")
+awstack_router = _load_optional_router("routers.awstack")
 
 if _MESH_ONLY:
     # Empty routers keep include_router() call sites unchanged without loading OSINT.
@@ -3905,6 +3906,7 @@ app.include_router(agent_shell_router)
 app.include_router(aither_comms_router)
 app.include_router(microsec_swarm_router)
 app.include_router(dossiers_router)
+app.include_router(awstack_router)
 app.include_router(ground_truth_router)
 
 from services.data_fetcher import update_all_data

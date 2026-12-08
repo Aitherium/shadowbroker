@@ -86,6 +86,17 @@ function isSensitiveProxyPath(pathSegments: string[]): boolean {
   ) {
     return true;
   }
+  if (pathSegments[0] === 'awstack') {
+    const sub = pathSegments[1] || '';
+    const sub2 = pathSegments[2] || '';
+    const isPublicAwstack =
+      sub === 'status' ||
+      (sub === 'seal' && sub2 === 'pubkey') ||
+      sub === 'awnest' ||
+      (sub === 'awnboard' && (sub2 === 'gate' || sub2 === 'admit')) ||
+      (sub === 'iam' && sub2 === 'whoami');
+    if (!isPublicAwstack) return true;
+  }
   if (joined === 'mesh/infonet/ingest') return true;
   if (joined === 'mesh/infonet/swarm/join') return true;
   if (joined === 'mesh/meshtastic/send') return true;

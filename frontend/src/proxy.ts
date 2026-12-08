@@ -81,7 +81,15 @@ function isPrivilegedApiPath(pathname: string): boolean {
     (path.startsWith('/api/dossiers/') &&
       !path.startsWith('/api/dossiers/drop/') &&
       path !== '/api/dossiers/status' &&
-      path !== '/api/dossiers/console')
+      path !== '/api/dossiers/console') ||
+    path === '/api/awstack' ||
+    (path.startsWith('/api/awstack/') &&
+      path !== '/api/awstack/status' &&
+      path !== '/api/awstack/seal/pubkey' &&
+      !path.startsWith('/api/awstack/awnest/') &&
+      !path.startsWith('/api/awstack/awnboard/gate/') &&
+      path !== '/api/awstack/awnboard/admit' &&
+      path !== '/api/awstack/iam/whoami')
   );
 }
 
