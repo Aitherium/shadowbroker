@@ -16,6 +16,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Layer, Marker, Popup, Source, type MapRef } from 'react-map-gl/maplibre';
 import {
   Activity,
@@ -1174,10 +1175,10 @@ export function MicrosecSwarmHud({
     }
   };
 
-  return (
-    <div className="pointer-events-auto fixed top-[106px] left-12 z-[200] flex flex-col items-start gap-1.5 max-w-[calc(100vw-64px)] select-none">
-      {/* Compact always-accessible Obsidian command pill anchored top-left below FLIR bar — zero overlap on narrow or wide screens */}
-      <div className="flex items-center gap-1 rounded border border-cyan-400/50 bg-[#07080B]/94 px-2 py-1 shadow-[0_0_24px_rgba(34,211,238,0.22)] backdrop-blur-md">
+  const hudContent = (
+    <div className="pointer-events-auto fixed top-[134px] left-7 z-[240] flex flex-col items-start gap-1.5 max-w-[calc(100vw-44px)] select-none">
+      {/* Compact always-accessible Obsidian command pill portaled above z-0 map isolation, cleanly below FLIR bar */}
+      <div className="flex items-center gap-1 rounded border border-cyan-400/50 bg-[#07080B]/95 px-2 py-1 shadow-[0_0_24px_rgba(34,211,238,0.22)] backdrop-blur-md">
         <button
           type="button"
           onClick={() => setEnabled((v) => !v)}
@@ -1239,7 +1240,7 @@ export function MicrosecSwarmHud({
       )}
 
       {expanded && (
-        <div className="w-[min(420px,calc(100vw-64px))] max-h-[62vh] flex flex-col rounded border border-white/15 bg-[#07080B]/97 shadow-[0_20px_60px_rgba(0,0,0,0.92)] backdrop-blur-md overflow-hidden">
+        <div className="w-[min(396px,calc(100vw-44px))] max-h-[min(560px,calc(100vh-300px))] flex flex-col rounded border border-white/15 bg-[#07080B]/97 shadow-[0_20px_60px_rgba(0,0,0,0.92)] backdrop-blur-md overflow-hidden">
           <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0C0E13] px-3 py-2">
             <div className="flex items-center gap-2 min-w-0">
               <Globe size={13} className="text-cyan-400 shrink-0" />
@@ -1546,4 +1547,9 @@ export function MicrosecSwarmHud({
       )}
     </div>
   );
+
+  if (typeof document === 'undefined') {
+    return null;
+  }
+  return createPortal(hudContent, document.body);
 }
