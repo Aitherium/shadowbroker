@@ -206,6 +206,11 @@ import AitherGeoPinsLayer, {
   aitherGeoPinsInteractiveIds,
 } from '@/components/map/AitherGeoPinsLayer';
 import {
+  MicrosecSwarmHud,
+  MicrosecSwarmMapLayers,
+  useMicrosecSwarm,
+} from '@/components/map/MicrosecSwarmLayer';
+import {
   AITHER_GEO_PIN_ENTITY_TYPE,
   DROPPABLE_TWINS,
   districtColor,
@@ -532,6 +537,7 @@ const MaplibreViewer = ({
   const [pinCategory, setPinCategory] = useState<PinCategory>('custom');
   const [pinSaving, setPinSaving] = useState(false);
   const [aiIntelPins, setAiIntelPins] = useState<AIIntelPinData[]>([]);
+  const microsecSwarm = useMicrosecSwarm(Boolean(activeLayers.ai_intel));
   const [aiIntelRefreshTick, setAiIntelRefreshTick] = useState(0);
   // Currently-open AI Intel pin detail popup (pin id)
   const [openPinDetailId, setOpenPinDetailId] = useState<string | null>(null);
@@ -4668,6 +4674,13 @@ const MaplibreViewer = ({
           onSelectPin={handleSelectAitherGeoPin}
         />
 
+        {/* Zero-Libc Prospector-Class Global Micro-Agent Swarm Visualizer */}
+        <MicrosecSwarmMapLayers
+          state={microsecSwarm}
+          visible={microsecSwarm.enabled && !!activeLayers.ai_intel}
+          mapRef={mapRef}
+        />
+
         {/* Authenticated owner-only Private Workspaces, Family Spaces & Hearth twins (0 pins when anonymous) */}
         <OwnerPrivateWorldsLayer
           state={ownerPrivateWorlds}
@@ -7921,6 +7934,7 @@ const MaplibreViewer = ({
         <MeasurementLayers measurePoints={measurePoints} />
       </Map>
       )}
+      {activeLayers.ai_intel && <MicrosecSwarmHud state={microsecSwarm} mapRef={mapRef} />}
     </div>
   );
 };
