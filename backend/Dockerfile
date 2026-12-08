@@ -17,6 +17,17 @@ WORKDIR /build/privacy-core
 RUN cargo build --release --lib \
     && ls -la target/release/libprivacy_core.so
 
+# Compile freestanding zero-libc awzeal_microsec micro-agent ELF (x86_64)
+COPY backend/third_party/awzeal_microsec/awzeal_microsec.c /build/awzeal_microsec.c
+RUN mkdir -p /build/bin \
+    && if [ "$(uname -m)" = "x86_64" ]; then \
+         gcc -Os -ffreestanding -nostdlib -static -s \
+             -fno-stack-protector -fno-asynchronous-unwind-tables \
+             -Wl,--build-id=none -Wl,--gc-sections -Wl,-z,noseparate-code \
+             /build/awzeal_microsec.c -o /build/bin/awzeal_microsec \
+         && ls -la /build/bin/awzeal_microsec; \
+       fi
+
 # ---- Stage 2: Python backend ----
 FROM python:3.11-slim-bookworm
 
@@ -76,9 +87,11 @@ RUN npm ci --omit=dev
 # Clean up workspace scaffold
 RUN rm -rf /workspace
 
-# Copy compiled privacy-core library from Rust builder stage
+# Copy compiled privacy-core library and zero-libc awzeal_microsec ELF from builder stage
 COPY --from=rust-builder /build/privacy-core/target/release/libprivacy_core.so /app/libprivacy_core.so
+COPY --from=rust-builder /build/bin/ /app/bin/
 ENV PRIVACY_CORE_LIB=/app/libprivacy_core.so
+ENV AWZEAL_MICROSEC_BIN=/app/bin/awzeal_microsec
 
 # Create a non-root user for security
 # Grant write access to /app so the auto-updater can extract files

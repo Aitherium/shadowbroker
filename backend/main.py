@@ -393,6 +393,7 @@ mesh_public_router = _load_optional_router("routers.mesh_public")
 wormhole_router = _load_optional_router("routers.wormhole")
 infonet_router = _load_optional_router("routers.infonet")
 aither_comms_router = _load_optional_router("routers.aither_comms")
+microsec_swarm_router = _load_optional_router("routers.microsec_swarm")
 
 if _MESH_ONLY:
     # Empty routers keep include_router() call sites unchanged without loading OSINT.
@@ -2898,6 +2899,14 @@ async def lifespan(app: FastAPI):
 
         threading.Thread(target=_background_preload, daemon=True).start()
 
+        # Start non-blocking zero-libc awzeal_microsec OSINT triage sweeper.
+        try:
+            from services.microsec_swarm import start_microsec_background_sweeper
+
+            start_microsec_background_sweeper()
+        except Exception as e:
+            logger.warning(f"awzeal_microsec background sweeper failed to start (non-fatal): {e}")
+
     # Auto-restart Tor hidden service if it was previously running
     # (i.e., the hostname file exists from a previous session)
     try:
@@ -2917,6 +2926,12 @@ async def lifespan(app: FastAPI):
         stop_ais_stream()
         stop_scheduler()
         stop_carrier_tracker()
+        try:
+            from services.microsec_swarm import stop_microsec_background_sweeper
+
+            stop_microsec_background_sweeper()
+        except Exception:
+            pass
         try:
             from services.aprs_is_bridge import aprs_is_bridge
             from services.sigint_bridge import sigint_grid
@@ -3887,6 +3902,7 @@ app.include_router(intel_feeds_router)
 app.include_router(analytics_router)
 app.include_router(agent_shell_router)
 app.include_router(aither_comms_router)
+app.include_router(microsec_swarm_router)
 app.include_router(ground_truth_router)
 
 from services.data_fetcher import update_all_data

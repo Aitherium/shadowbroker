@@ -30,12 +30,15 @@ def fetch_cyber_threats() -> dict[str, Any]:
             for v in vulns:
                 try:
                     added = datetime.fromisoformat(v.get("dateAdded", "").replace("Z", "+00:00"))
+                    if added.tzinfo is None:
+                        added = added.replace(tzinfo=timezone.utc)
                     days = (now - added).total_seconds() / 86400
                 except Exception:
                     continue
-                if days <= 30:
-                    recent.append(v)
-            recent = recent[:10]
+                if 0 <= days <= 30:
+                    recent.append((added, v))
+            recent.sort(key=lambda pair: pair[0], reverse=True)
+            recent = [v for _, v in recent[:10]]
             results["threats"] = [
                 {
                     "id": v.get("cveID"),
