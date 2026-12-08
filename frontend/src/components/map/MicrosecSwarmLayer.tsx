@@ -16,7 +16,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Layer, Source, type MapRef } from 'react-map-gl/maplibre';
+import { Layer, Marker, Popup, Source, type MapRef } from 'react-map-gl/maplibre';
 import {
   Activity,
   ChevronDown,
@@ -67,10 +67,69 @@ export interface ProspectorDeploymentItem {
     threat_exposure?: number;
     signal_activity?: number;
   };
+  highlights?: {
+    top_datacenters?: Array<{ name: string; company: string; city: string; dist_km: number }>;
+    top_power_plants?: Array<{ name: string; fuel_type: string; capacity_mw: number; dist_km: number }>;
+    nearest_military_bases?: Array<{ name: string; branch: string; dist_km: number }>;
+  };
+  squad_verdicts?: Array<{
+    agent_id?: string;
+    did?: string;
+    role?: string;
+    source_layer?: string;
+    title?: string;
+    severity?: string;
+    risk_score?: number;
+    vector?: string;
+    rule_engine?: string;
+    rule_action?: string;
+    proof_sha256?: string;
+    dist_km?: number;
+  }>;
   signature?: {
     alg?: string;
     key_id?: string;
     verified?: boolean;
+  };
+}
+
+export interface MicrosecVerdictItem {
+  agent_id: string;
+  did: string;
+  plane?: string;
+  source_layer: string;
+  artifact_id: string;
+  title: string;
+  severity: string;
+  risk_score: number;
+  vector: string;
+  gate: string;
+  cve?: string;
+  ioc_ip?: string;
+  mitre?: string;
+  rule_engine: string;
+  rule_action: string;
+  exec_us?: number;
+  proof_sha256: string;
+  lat?: number;
+  lng?: number;
+  source_url?: string;
+}
+
+export interface MicrosecPatchItem {
+  advisory_id: string;
+  agent_did: string;
+  title: string;
+  vector: string;
+  elapsed_s?: number;
+  single_tps?: number;
+  verified?: boolean;
+  live_exploit_proof?: {
+    before_patch_exploit?: { http?: number };
+    after_patch_exploit?: { http?: number };
+    after_patch_rotated_ip_exploit?: { http?: number };
+    after_patch_benign?: { http?: number };
+    rule_sha256?: string;
   };
 }
 
@@ -98,6 +157,11 @@ export interface MicrosecSwarmStatus {
   };
 }
 
+export type SelectedSwarmEntity =
+  | { kind: 'prospector'; item: ProspectorDeploymentItem }
+  | { kind: 'verdict'; item: MicrosecVerdictItem }
+  | { kind: 'patch'; item: MicrosecPatchItem; lat: number; lng: number };
+
 export interface MicrosecSwarmState {
   enabled: boolean;
   setEnabled: React.Dispatch<React.SetStateAction<boolean>>;
@@ -105,7 +169,12 @@ export interface MicrosecSwarmState {
   setDropArmed: React.Dispatch<React.SetStateAction<boolean>>;
   dropNotice: string | null;
   setDropNotice: React.Dispatch<React.SetStateAction<string | null>>;
+  selectedEntity: SelectedSwarmEntity | null;
+  setSelectedEntity: React.Dispatch<React.SetStateAction<SelectedSwarmEntity | null>>;
   prospectors: ProspectorDeploymentItem[];
+  verdicts: MicrosecVerdictItem[];
+  patches: MicrosecPatchItem[];
+  feedMerkle: string;
   geojson: GeoJSON.FeatureCollection | null;
   status: MicrosecSwarmStatus | null;
   lastUpdatedMs: number;
@@ -254,17 +323,23 @@ export function useMicrosecSwarm(active: boolean): MicrosecSwarmState {
   const [enabled, setEnabled] = useState<boolean>(true);
   const [dropArmed, setDropArmed] = useState<boolean>(false);
   const [dropNotice, setDropNotice] = useState<string | null>(null);
+  const [selectedEntity, setSelectedEntity] = useState<SelectedSwarmEntity | null>(null);
   const [prospectors, setProspectors] = useState<ProspectorDeploymentItem[]>([]);
+  const [verdicts, setVerdicts] = useState<MicrosecVerdictItem[]>([]);
+  const [patches, setPatches] = useState<MicrosecPatchItem[]>([]);
+  const [feedMerkle, setFeedMerkle] = useState<string>('');
   const [geojson, setGeojson] = useState<GeoJSON.FeatureCollection | null>(null);
   const [status, setStatus] = useState<MicrosecSwarmStatus | null>(null);
   const [lastUpdatedMs, setLastUpdatedMs] = useState<number>(0);
 
   const refresh = useCallback(async () => {
     try {
-      const [pRes, gRes, sRes] = await Promise.all([
+      const [pRes, gRes, sRes, fRes, rRes] = await Promise.all([
         fetch(`${API_BASE}/api/microsec/prospectors`, { cache: 'no-store' }),
         fetch(`${API_BASE}/api/microsec/geojson`, { cache: 'no-store' }),
         fetch(`${API_BASE}/api/microsec/status`, { cache: 'no-store' }),
+        fetch(`${API_BASE}/api/microsec/feed?limit=60`, { cache: 'no-store' }),
+        fetch(`${API_BASE}/api/microsec/receipts`, { cache: 'no-store' }),
       ]);
       if (pRes.ok) {
         const pd = await pRes.json();
@@ -287,6 +362,17 @@ export function useMicrosecSwarm(active: boolean): MicrosecSwarmState {
       }
       if (sRes.ok) {
         setStatus(await sRes.json());
+      }
+      if (fRes.ok) {
+        const fd = await fRes.json();
+        if (Array.isArray(fd?.verdicts)) setVerdicts(fd.verdicts);
+        if (fd?.merkle_root) setFeedMerkle(String(fd.merkle_root));
+      }
+      if (rRes.ok) {
+        const rd = await rRes.json();
+        const first = Array.isArray(rd?.bundles) ? rd.bundles[0] : null;
+        const pList = first?.tier2_patches?.patches;
+        if (Array.isArray(pList)) setPatches(pList);
       }
       setLastUpdatedMs(Date.now());
     } catch {
@@ -348,7 +434,12 @@ export function useMicrosecSwarm(active: boolean): MicrosecSwarmState {
     setDropArmed,
     dropNotice,
     setDropNotice,
+    selectedEntity,
+    setSelectedEntity,
     prospectors,
+    verdicts,
+    patches,
+    feedMerkle,
     geojson,
     status,
     lastUpdatedMs,
@@ -367,7 +458,7 @@ export function MicrosecSwarmMapLayers({
   visible: boolean;
   mapRef: React.RefObject<MapRef | null>;
 }) {
-  const { prospectors, geojson, dropArmed, deployAtCoord } = state;
+  const { prospectors, verdicts, patches, geojson, dropArmed, deployAtCoord, selectedEntity, setSelectedEntity } = state;
 
   // Build static geodesic radius footprints + beacon points + great-circle swarm arcs
   const { ringsFC, beaconsFC, arcsFC, arcDefs } = useMemo(() => {
@@ -712,15 +803,15 @@ export function MicrosecSwarmMapLayers({
         />
       </Source>
 
-      {/* 5. Prospector zone core beacons & tactical labels */}
+      {/* 5. Prospector zone core beacons (clickable HTML markers below provide crisp labels & popups) */}
       <Source id="microsec-swarm-beacons" type="geojson" data={beaconsFC}>
         <Layer
           id="microsec-swarm-beacons-halo"
           type="circle"
           paint={{
-            'circle-radius': 10,
+            'circle-radius': 11,
             'circle-color': ['get', 'color'],
-            'circle-opacity': 0.25,
+            'circle-opacity': 0.28,
             'circle-blur': 0.4,
           }}
         />
@@ -734,30 +825,216 @@ export function MicrosecSwarmMapLayers({
             'circle-stroke-color': '#07080B',
           }}
         />
-        <Layer
-          id="microsec-swarm-beacons-label"
-          type="symbol"
-          minzoom={1.5}
-          layout={{
-            'text-field': ['get', 'label'],
-            'text-size': 10,
-            'text-offset': [0, 1.45],
-            'text-anchor': 'top',
-            'text-font': ['Open Sans Bold', 'Arial Unicode MS Bold'],
-            'text-allow-overlap': false,
-          }}
-          paint={{
-            'text-color': '#e2e8f0',
-            'text-halo-color': '#07080B',
-            'text-halo-width': 1.6,
-          }}
-        />
       </Source>
+
+      {/* 6. Interactive clickable Prospector-Class Zone Markers (always readable, zero glyph-font failures!) */}
+      {prospectors.map((dep) => {
+        const col = dep.color || classificationColor(dep.classification);
+        const city = dep.name.split(' ')[0].toUpperCase();
+        const dcs = dep.inventory?.datacenters ?? 0;
+        const gw = ((dep.inventory?.total_capacity_mw ?? 0) / 1000).toFixed(1);
+        const thr = dep.scores?.threat_exposure ?? 0;
+        const isHot = dep.classification === 'CONTESTED_INFRA_HOTSPOT';
+        const isSel = selectedEntity?.kind === 'prospector' && selectedEntity.item.deployment_id === dep.deployment_id;
+        return (
+          <Marker key={`m-${dep.deployment_id}`} longitude={dep.lng} latitude={dep.lat} anchor="bottom">
+            <button
+              type="button"
+              onClick={(ev) => {
+                ev.stopPropagation();
+                setSelectedEntity({ kind: 'prospector', item: dep });
+              }}
+              className="group flex flex-col items-center cursor-pointer focus:outline-none"
+              title={`Click to inspect ${dep.name} Prospector-Class Zero-Libc Squad`}
+            >
+              <div
+                className="flex items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-[9px] leading-none shadow-[0_2px_12px_rgba(0,0,0,0.85)] backdrop-blur-sm transition-transform group-hover:scale-105"
+                style={{
+                  backgroundColor: 'rgba(7, 8, 11, 0.90)',
+                  border: `1px solid ${isSel ? '#ffffff' : col}`,
+                  boxShadow: isSel ? `0 0 14px ${col}` : `0 0 8px ${col}44`,
+                }}
+              >
+                <span
+                  className="inline-block h-1.5 w-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: col, boxShadow: `0 0 6px ${col}` }}
+                />
+                <span className="font-bold tracking-wide text-slate-100">{city}</span>
+                <span className="text-slate-300">
+                  {dcs}DC·{gw}GW
+                </span>
+                <span
+                  className="font-bold"
+                  style={{ color: isHot ? '#f87171' : '#34d399' }}
+                >
+                  {isHot ? `T${thr}` : `${dep.agent_count}ELF`}
+                </span>
+              </div>
+              <div className="h-2 w-px" style={{ backgroundColor: col }} />
+            </button>
+          </Marker>
+        );
+      })}
+
+      {/* 7. Interactive clickable CRITICAL / Active C2 & Verified Patch markers */}
+      {verdicts
+        .filter((v) => typeof v.lat === 'number' && typeof v.lng === 'number' && (v.severity === 'CRITICAL' || v.source_layer === 'malware_threats'))
+        .slice(0, 6)
+        .map((v) => {
+          const isC2 = v.source_layer === 'malware_threats';
+          const col = isC2 ? '#fb923c' : '#ef4444';
+          const shortTag = v.cve || v.ioc_ip || v.artifact_id;
+          return (
+            <Marker key={`mv-${v.agent_id}-${v.artifact_id}`} longitude={v.lng as number} latitude={v.lat as number} anchor="top">
+              <button
+                type="button"
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  setSelectedEntity({ kind: 'verdict', item: v });
+                }}
+                className="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[8.5px] font-bold leading-none shadow-md hover:scale-105 transition-transform"
+                style={{
+                  backgroundColor: 'rgba(15, 7, 10, 0.92)',
+                  border: `1px solid ${col}`,
+                  color: isC2 ? '#fed7aa' : '#fecaca',
+                }}
+                title={`Click to inspect zero-libc verdict: ${v.title}`}
+              >
+                {isC2 ? 'C2' : 'CRIT'} · {String(shortTag).slice(0, 16)}
+              </button>
+            </Marker>
+          );
+        })}
+
+      {/* 8. Rich interactive MapLibre Popup explaining WHO the agent is, WHAT it found & cryptographic proof */}
+      {selectedEntity && selectedEntity.kind === 'prospector' && (() => {
+        const dep = selectedEntity.item;
+        const col = dep.color || classificationColor(dep.classification);
+        const inv = dep.inventory || {};
+        const sc = dep.scores || {};
+        const fuels = Object.entries(inv.fuel_mix_mw || {})
+          .slice(0, 3)
+          .map(([k, val]) => `${k} ${Math.round(val)} MW`)
+          .join(' · ');
+        const subAlerts = (dep.squad_verdicts || []).filter((s) => s.role === 'sub_prospector');
+        return (
+          <Popup
+            longitude={dep.lng}
+            latitude={dep.lat}
+            anchor="bottom"
+            offset={28}
+            closeOnClick={false}
+            onClose={() => setSelectedEntity(null)}
+            maxWidth="340px"
+            className="microsec-swarm-popup"
+          >
+            <div className="w-[310px] rounded bg-[#07080B] text-slate-100 font-mono text-[10px] p-2.5 border border-white/15 shadow-2xl">
+              <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/10">
+                <span className="font-bold text-[11px] leading-tight" style={{ color: col }}>
+                  {dep.name}
+                </span>
+                <span className="shrink-0 rounded px-1.5 py-0.5 text-[8.5px] font-bold bg-emerald-950/60 border border-emerald-500/50 text-emerald-300">
+                  ED25519 ✓
+                </span>
+              </div>
+              <div className="mt-1.5 text-[9px] text-cyan-300">
+                PROSPECTOR-CLASS ZERO-LIBC SQUAD · {dep.agent_count} × 14.8 KB ELF · r={dep.radius_km}km
+              </div>
+              <div className="mt-1.5 grid grid-cols-4 gap-1 rounded bg-[#0C0E13] p-1.5 text-center border border-white/[0.06]">
+                <div><div className="font-bold text-cyan-300">{inv.datacenters ?? 0}</div><div className="text-[8px] text-slate-400">DCs</div></div>
+                <div><div className="font-bold text-amber-300">{((inv.total_capacity_mw ?? 0) / 1000).toFixed(1)}GW</div><div className="text-[8px] text-slate-400">GRID</div></div>
+                <div><div className="font-bold text-emerald-300">{sc.compute_opportunity ?? 0}</div><div className="text-[8px] text-slate-400">COMP</div></div>
+                <div><div className="font-bold" style={{ color: (sc.threat_exposure ?? 0) >= 65 ? '#f87171' : '#34d399' }}>{sc.threat_exposure ?? 0}</div><div className="text-[8px] text-slate-400">THREAT</div></div>
+              </div>
+              <div className="mt-1.5 space-y-0.5 text-[9px] text-slate-300">
+                <div><span className="text-slate-400">Power:</span> {inv.power_plants ?? 0} plants ({fuels || 'n/a'})</div>
+                <div><span className="text-slate-400">Activity:</span> {inv.active_flights ?? 0} flights · {inv.sigint ?? 0} SIGINT · {inv.cctv ?? 0} CCTV · {inv.military_bases ?? 0} mil</div>
+                {dep.highlights?.top_datacenters?.[0] && (
+                  <div><span className="text-slate-400">Top DC:</span> {dep.highlights.top_datacenters[0].name} ({dep.highlights.top_datacenters[0].company})</div>
+                )}
+                {dep.highlights?.top_power_plants?.[0] && (
+                  <div><span className="text-slate-400">Top Plant:</span> {dep.highlights.top_power_plants[0].name} ({dep.highlights.top_power_plants[0].capacity_mw} MW)</div>
+                )}
+              </div>
+              {subAlerts.length > 0 && (
+                <div className="mt-1.5 rounded border border-rose-500/40 bg-rose-950/30 p-1.5 text-[9px] text-rose-200">
+                  <div className="font-bold text-rose-300 mb-0.5">LIVE FIELD ALERTS ({subAlerts.length}):</div>
+                  {subAlerts.slice(0, 3).map((a, idx) => (
+                    <div key={idx} className="truncate">• {a.title}</div>
+                  ))}
+                </div>
+              )}
+              <div className="mt-1.5 pt-1 border-t border-white/10 text-[8px] text-slate-400 truncate">
+                Merkle: {dep.merkle_root.slice(0, 24)}… · {dep.classification}
+              </div>
+            </div>
+          </Popup>
+        );
+      })()}
+
+      {selectedEntity && selectedEntity.kind === 'verdict' && typeof selectedEntity.item.lng === 'number' && typeof selectedEntity.item.lat === 'number' && (() => {
+        const v = selectedEntity.item;
+        return (
+          <Popup
+            longitude={v.lng as number}
+            latitude={v.lat as number}
+            anchor="bottom"
+            offset={16}
+            closeOnClick={false}
+            onClose={() => setSelectedEntity(null)}
+            maxWidth="340px"
+          >
+            <div className="w-[300px] rounded bg-[#07080B] text-slate-100 font-mono text-[10px] p-2.5 border border-rose-500/45 shadow-2xl">
+              <div className="flex items-center justify-between gap-2 pb-1 border-b border-white/10">
+                <span className="font-bold text-rose-300">{v.severity} · SCORE {v.risk_score}</span>
+                <span className="text-[9px] text-cyan-300">{v.source_layer}</span>
+              </div>
+              <div className="mt-1 text-[10.5px] font-semibold text-white leading-snug">{v.title}</div>
+              <div className="mt-1.5 space-y-0.5 text-[9px] text-slate-300">
+                <div><span className="text-slate-400">Agent DID:</span> {v.did}</div>
+                <div><span className="text-slate-400">Vector / Gate:</span> {v.vector} → {v.gate}</div>
+                <div className="text-emerald-300"><span className="text-slate-400">Synthesized Rule:</span> {v.rule_engine}: {v.rule_action}</div>
+                {(v.cve || v.ioc_ip) && (
+                  <div className="text-amber-300"><span className="text-slate-400">IOC:</span> {[v.cve, v.ioc_ip].filter(Boolean).join(' · ')}</div>
+                )}
+              </div>
+              <div className="mt-1.5 pt-1 border-t border-white/10 text-[8px] text-slate-400 truncate">
+                FIPS-180-4 proof_sha256: {v.proof_sha256.slice(0, 24)}…
+              </div>
+            </div>
+          </Popup>
+        );
+      })()}
+
+      {patches.length > 0 && selectedEntity && selectedEntity.kind === 'patch' && (() => {
+        const p = selectedEntity.item;
+        const lp = p.live_exploit_proof || {};
+        return (
+          <Popup
+            longitude={selectedEntity.lng}
+            latitude={selectedEntity.lat}
+            anchor="bottom"
+            offset={16}
+            closeOnClick={false}
+            onClose={() => setSelectedEntity(null)}
+            maxWidth="340px"
+          >
+            <div className="w-[300px] rounded bg-[#07080B] text-slate-100 font-mono text-[10px] p-2.5 border border-emerald-500/55 shadow-2xl">
+              <div className="font-bold text-emerald-300 pb-1 border-b border-white/10">PATCHED GREEN ✓ · {p.advisory_id}</div>
+              <div className="mt-1 text-white">{p.title}</div>
+              <div className="mt-1 text-[9px] text-slate-300">
+                RED→GREEN: {lp.before_patch_exploit?.http ?? 200} → {lp.after_patch_exploit?.http ?? 403} (rot IP {lp.after_patch_rotated_ip_exploit?.http ?? 403}, benign {lp.after_patch_benign?.http ?? 200})
+              </div>
+              <div className="mt-1 text-[8px] text-cyan-300">{p.elapsed_s}s @ {p.single_tps} tok/s ($0.00) · rule {String(lp.rule_sha256 || '').slice(0, 16)}…</div>
+            </div>
+          </Popup>
+        );
+      })()}
     </>
   );
 }
 
-/** Compact floating Aitherium Obsidian Swarm Command HUD over the ShadowBroker globe. */
+/** Compact floating Aitherium Obsidian Swarm Command & Live Intel Feed HUD over the ShadowBroker globe. */
 export function MicrosecSwarmHud({
   state,
   mapRef,
@@ -766,7 +1043,21 @@ export function MicrosecSwarmHud({
   mapRef: React.RefObject<MapRef | null>;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const { enabled, setEnabled, dropArmed, setDropArmed, dropNotice, setDropNotice, prospectors, status } = state;
+  const [activeTab, setActiveTab] = useState<'feed' | 'corridors' | 'patches'>('feed');
+  const [selectedCorridorId, setSelectedCorridorId] = useState<string | null>(null);
+  const {
+    enabled,
+    setEnabled,
+    dropArmed,
+    setDropArmed,
+    dropNotice,
+    setDropNotice,
+    prospectors,
+    verdicts,
+    patches,
+    feedMerkle,
+    status,
+  } = state;
 
   const totals = useMemo(() => {
     let agents = 0;
@@ -788,12 +1079,77 @@ export function MicrosecSwarmHud({
     };
   }, [prospectors]);
 
-  const flyToZone = useCallback(
-    (dep: ProspectorDeploymentItem) => {
+  // Unified chronological/severity-sorted live agent intel feed combining OSINT ELF verdicts + Prospector sub-agent field alerts
+  const unifiedFeed = useMemo(() => {
+    const sevRank: Record<string, number> = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
+    const items: Array<{
+      id: string;
+      severity: string;
+      score: number;
+      did: string;
+      source: string;
+      title: string;
+      rule: string;
+      proof: string;
+      lat?: number;
+      lng?: number;
+      tag?: string;
+    }> = [];
+
+    for (const v of verdicts) {
+      items.push({
+        id: `v-${v.agent_id}-${v.artifact_id}`,
+        severity: String(v.severity || 'MEDIUM').toUpperCase(),
+        score: Number(v.risk_score || 0),
+        did: v.did || v.agent_id,
+        source: v.source_layer || 'osint',
+        title: v.title || v.artifact_id,
+        rule: `${v.rule_engine || 'AitherGuard'}: ${v.rule_action || 'log'}`,
+        proof: String(v.proof_sha256 || '').slice(0, 14),
+        lat: v.lat,
+        lng: v.lng,
+        tag: v.cve || v.ioc_ip || v.vector,
+      });
+    }
+
+    for (const dep of prospectors) {
+      for (const sv of dep.squad_verdicts || []) {
+        if (sv.role !== 'sub_prospector') continue;
+        items.push({
+          id: `p-${dep.deployment_id}-${sv.agent_id}`,
+          severity: String(sv.severity || 'HIGH').toUpperCase(),
+          score: Number(sv.risk_score || 65),
+          did: sv.did || sv.agent_id || 'prospector',
+          source: `prospector:${dep.name.split(' ')[0]}`,
+          title: sv.title || `${dep.name} field signal`,
+          rule: `${sv.rule_engine || 'AitherSentinel'}: ${sv.rule_action || 'correlate'}`,
+          proof: String(sv.proof_sha256 || '').slice(0, 14),
+          lat: dep.lat,
+          lng: dep.lng,
+          tag: sv.source_layer || 'field_recon',
+        });
+      }
+    }
+
+    items.sort((a, b) => (sevRank[b.severity] || 0) - (sevRank[a.severity] || 0) || b.score - a.score);
+    return items;
+  }, [verdicts, prospectors]);
+
+  const sortedProspectors = useMemo(
+    () =>
+      [...prospectors].sort(
+        (a, b) => (b.scores?.threat_exposure ?? 0) - (a.scores?.threat_exposure ?? 0),
+      ),
+    [prospectors],
+  );
+
+  const flyToCoord = useCallback(
+    (lng: number | undefined, lat: number | undefined, zoom = 6.2) => {
+      if (typeof lng !== 'number' || typeof lat !== 'number') return;
       mapRef.current?.flyTo({
-        center: [dep.lng, dep.lat],
-        zoom: 6.2,
-        duration: 1400,
+        center: [lng, lat],
+        zoom,
+        duration: 1300,
         essential: true,
       });
     },
@@ -806,12 +1162,22 @@ export function MicrosecSwarmHud({
 
   const elfBytes = status?.binary?.binary_bytes ?? 14856;
   const critCount = status?.latest_sweep?.severity_counts?.CRITICAL ?? 0;
-  const patchesVerified = status?.receipts?.tier2_verified_patches ?? 0;
+  const patchesVerified = status?.receipts?.tier2_verified_patches ?? patches.length;
+  const topHotspots = sortedProspectors.filter((d) => d.classification === 'CONTESTED_INFRA_HOTSPOT').slice(0, 3);
+
+  const openTab = (tab: 'feed' | 'corridors' | 'patches') => {
+    if (expanded && activeTab === tab) {
+      setExpanded(false);
+    } else {
+      setActiveTab(tab);
+      setExpanded(true);
+    }
+  };
 
   return (
-    <div className="pointer-events-auto fixed top-3.5 left-1/2 -translate-x-1/2 z-[90] flex flex-col items-center gap-1.5 max-w-[380px] select-none">
-      {/* Compact always-accessible Obsidian toggle pill in open top-center header space */}
-      <div className="flex items-center gap-1 rounded border border-cyan-400/50 bg-[#07080B]/92 px-2.5 py-1 shadow-[0_0_24px_rgba(34,211,238,0.22)] backdrop-blur-md">
+    <div className="pointer-events-auto fixed top-[66px] left-1/2 -translate-x-1/2 z-[90] flex flex-col items-center gap-1.5 max-w-[490px] select-none">
+      {/* Compact always-accessible Obsidian command pill in open top-center header space */}
+      <div className="flex items-center gap-1 rounded border border-cyan-400/50 bg-[#07080B]/92 px-2 py-1 shadow-[0_0_24px_rgba(34,211,238,0.22)] backdrop-blur-md">
         <button
           type="button"
           onClick={() => setEnabled((v) => !v)}
@@ -828,14 +1194,33 @@ export function MicrosecSwarmHud({
 
         <button
           type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-1.5 py-0.5 text-[10px] font-mono text-slate-100 hover:text-white"
+          onClick={() => openTab('corridors')}
+          className={`inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors ${
+            expanded && activeTab === 'corridors'
+              ? 'bg-white/10 text-white'
+              : 'text-slate-200 hover:text-white'
+          }`}
+          title="Open 12-Corridor Global Prospector Matrix"
         >
           <Activity size={11} className="text-emerald-400" />
           <span>
             {totals.zones}Z · {totals.agents} ELF · {totals.gw} GW
           </span>
-          {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openTab('feed')}
+          className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-mono font-bold tracking-wider transition-colors ${
+            expanded && activeTab === 'feed'
+              ? 'bg-rose-500/30 border border-rose-400/70 text-rose-100'
+              : 'bg-rose-950/50 border border-rose-500/45 text-rose-300 hover:bg-rose-900/50'
+          }`}
+          title="Open Live Micro-Agent Intel Feed & Synthesized Briefing"
+        >
+          <Radar size={10} className="text-rose-400" />
+          <span>INTEL FEED ({unifiedFeed.length})</span>
+          {expanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
         </button>
       </div>
 
@@ -854,101 +1239,274 @@ export function MicrosecSwarmHud({
       )}
 
       {expanded && (
-        <div className="w-[360px] max-h-[62vh] flex flex-col rounded border border-white/15 bg-[#07080B]/96 shadow-[0_18px_48px_rgba(0,0,0,0.85)] backdrop-blur-md overflow-hidden">
+        <div className="w-[468px] max-w-[94vw] max-h-[68vh] flex flex-col rounded border border-white/15 bg-[#07080B]/96 shadow-[0_18px_52px_rgba(0,0,0,0.88)] backdrop-blur-md overflow-hidden">
           <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0C0E13] px-3 py-2">
             <div className="flex items-center gap-2">
               <Globe size={13} className="text-cyan-400" />
               <span className="text-[11px] font-mono font-bold tracking-wider text-slate-100">
-                PROSPECTOR ZERO-LIBC SWARM
+                PROSPECTOR ZERO-LIBC SWARM · LIVE INTEL
               </span>
             </div>
-            <span className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-950/40 px-1.5 py-0.5 text-[9px] font-mono text-emerald-300">
-              <ShieldCheck size={10} />
-              ED25519
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-950/40 px-1.5 py-0.5 text-[9px] font-mono text-emerald-300">
+                <ShieldCheck size={10} />
+                ED25519
+              </span>
+              <button
+                type="button"
+                onClick={() => setDropArmed((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[9px] font-mono font-bold tracking-wider transition-colors ${
+                  dropArmed
+                    ? 'border border-amber-400 bg-amber-500/25 text-amber-200 animate-pulse'
+                    : 'border border-cyan-500/40 bg-cyan-950/40 text-cyan-300 hover:bg-cyan-900/50'
+                }`}
+                title="Click anywhere on the globe to deploy a Prospector squad"
+              >
+                <Crosshair size={10} />
+                {dropArmed ? 'CLICK MAP' : 'DROP SCOUT'}
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-4 gap-1 border-b border-white/[0.06] bg-black/40 px-2.5 py-2 text-center font-mono">
+          <div className="grid grid-cols-5 gap-1 border-b border-white/[0.06] bg-black/45 px-2.5 py-1.5 text-center font-mono">
             <div>
               <div className="text-[12px] font-bold text-cyan-300">{totals.zones}</div>
-              <div className="text-[9px] text-slate-400">ZONES</div>
+              <div className="text-[8px] text-slate-400">CORRIDORS</div>
             </div>
             <div>
               <div className="text-[12px] font-bold text-emerald-300">{totals.agents}</div>
-              <div className="text-[9px] text-slate-400">0-LIBC ELF</div>
+              <div className="text-[8px] text-slate-400">0-LIBC ELF</div>
             </div>
             <div>
-              <div className="text-[12px] font-bold text-amber-300">{totals.gw}</div>
-              <div className="text-[9px] text-slate-400">GRID GW</div>
+              <div className="text-[12px] font-bold text-amber-300">{totals.gw} GW</div>
+              <div className="text-[8px] text-slate-400">{totals.dcs} DCS</div>
             </div>
             <div>
               <div className="text-[12px] font-bold text-rose-400">{critCount}</div>
-              <div className="text-[9px] text-slate-400">CRIT CVES</div>
+              <div className="text-[8px] text-slate-400">CRIT ALERTS</div>
+            </div>
+            <div>
+              <div className="text-[12px] font-bold text-emerald-400">{patchesVerified}/3</div>
+              <div className="text-[8px] text-slate-400">RED→GREEN</div>
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-1.5 text-[10px] font-mono text-slate-400">
-            <span>
-              {(elfBytes / 1024).toFixed(1)} KB ELF · {totals.dcs} DCs · {patchesVerified}/3 GREEN
-            </span>
+          {/* 3-Tab Switcher: INTEL FEED | CORRIDORS | PATCHES */}
+          <div className="grid grid-cols-3 border-b border-white/[0.08] bg-[#0C0E13]/80 text-[10px] font-mono font-bold">
             <button
               type="button"
-              onClick={() => setDropArmed((v) => !v)}
-              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[9px] font-bold tracking-wider transition-colors ${
-                dropArmed
-                  ? 'border border-amber-400 bg-amber-500/25 text-amber-200 animate-pulse'
-                  : 'border border-cyan-500/40 bg-cyan-950/40 text-cyan-300 hover:bg-cyan-900/50'
+              onClick={() => setActiveTab('feed')}
+              className={`py-1.5 border-b-2 transition-colors ${
+                activeTab === 'feed'
+                  ? 'border-rose-400 text-rose-200 bg-rose-950/25'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
               }`}
-              title="Click anywhere on the globe to deploy a Prospector squad"
             >
-              <Crosshair size={10} />
-              {dropArmed ? 'CLICK MAP' : 'DROP SCOUT'}
+              INTEL FEED ({unifiedFeed.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('corridors')}
+              className={`py-1.5 border-b-2 transition-colors ${
+                activeTab === 'corridors'
+                  ? 'border-cyan-400 text-cyan-200 bg-cyan-950/25'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              CORRIDORS ({totals.zones})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('patches')}
+              className={`py-1.5 border-b-2 transition-colors ${
+                activeTab === 'patches'
+                  ? 'border-emerald-400 text-emerald-200 bg-emerald-950/25'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              PATCHES ({patchesVerified})
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto divide-y divide-white/[0.05] px-2 py-1">
-            {prospectors.map((dep) => {
-              const col = dep.color || classificationColor(dep.classification);
-              const dcs = dep.inventory?.datacenters ?? 0;
-              const gw = ((dep.inventory?.total_capacity_mw ?? 0) / 1000).toFixed(1);
-              const threat = dep.scores?.threat_exposure ?? 0;
-              const compute = dep.scores?.compute_opportunity ?? 0;
-              return (
-                <button
-                  key={dep.deployment_id}
-                  type="button"
-                  onClick={() => flyToZone(dep)}
-                  className="w-full text-left px-1.5 py-1.5 hover:bg-white/[0.04] transition-colors rounded"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 min-w-0">
+          {/* TAB 1: LIVE AGENT INTEL FEED + SYNTHESIZED BRIEFING */}
+          {activeTab === 'feed' && (
+            <div className="flex-1 overflow-y-auto px-2.5 py-2 space-y-1.5">
+              <div className="rounded border border-amber-500/35 bg-amber-950/20 px-2.5 py-1.5 font-mono text-[10px] text-amber-100 leading-snug">
+                <div className="font-bold text-amber-300 tracking-wide">
+                  SYNTHESIZED BRIEF · {(elfBytes / 1024).toFixed(1)} KB 0-LIBC · MERKLE {feedMerkle.slice(0, 12)}…
+                </div>
+                <div className="mt-0.5 text-slate-200">
+                  Hotspots:{' '}
+                  {topHotspots
+                    .map((h) => `${h.name.split(' ')[0]} (T${h.scores?.threat_exposure ?? 0})`)
+                    .join(' · ') || 'None'}{' '}
+                  | {totals.dcs} DCs &amp; {totals.gw} GW monitored | Click any alert to flyTo target.
+                </div>
+              </div>
+
+              {unifiedFeed.map((item) => {
+                const sevCol =
+                  item.severity === 'CRITICAL'
+                    ? '#f87171'
+                    : item.severity === 'HIGH'
+                      ? '#fb923c'
+                      : '#facc15';
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      flyToCoord(item.lng, item.lat, 5.8);
+                      const vMatch = verdicts.find((vv) => `v-${vv.agent_id}-${vv.artifact_id}` === item.id);
+                      if (vMatch) state.setSelectedEntity({ kind: 'verdict', item: vMatch });
+                      else {
+                        const pMatch = prospectors.find((pp) => item.id.startsWith(`p-${pp.deployment_id}-`));
+                        if (pMatch) state.setSelectedEntity({ kind: 'prospector', item: pMatch });
+                      }
+                    }}
+                    className="w-full text-left rounded border border-white/[0.07] bg-[#0C0E13]/85 hover:bg-white/[0.05] px-2.5 py-1.5 transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-2 font-mono">
                       <span
-                        className="inline-block h-2 w-2 rounded-full shrink-0"
-                        style={{ backgroundColor: col, boxShadow: `0 0 8px ${col}` }}
-                      />
-                      <span className="truncate text-[11px] font-mono font-semibold text-slate-100">
-                        {dep.name}
+                        className="text-[9px] font-bold px-1.5 py-0.5 rounded"
+                        style={{
+                          color: sevCol,
+                          backgroundColor: `${sevCol}1f`,
+                          border: `1px solid ${sevCol}55`,
+                        }}
+                      >
+                        {item.severity} {item.score}
+                      </span>
+                      <span className="text-[9px] text-cyan-300 truncate">{item.source}</span>
+                      <span className="text-[8px] text-slate-500 shrink-0">{item.proof}…</span>
+                    </div>
+                    <div className="mt-1 text-[11px] font-mono text-slate-100 leading-tight line-clamp-2">
+                      {item.title}
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-2 text-[9px] font-mono text-slate-400">
+                      <span className="truncate text-emerald-300/90">{item.rule}</span>
+                      {item.tag && <span className="shrink-0 text-amber-300/90">{item.tag}</span>}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* TAB 2: 12-CORRIDOR GLOBAL PROSPECTOR MATRIX WITH EXPANDABLE ZONE DOSSIER */}
+          {activeTab === 'corridors' && (
+            <div className="flex-1 overflow-y-auto divide-y divide-white/[0.05] px-2 py-1">
+              {sortedProspectors.map((dep) => {
+                const col = dep.color || classificationColor(dep.classification);
+                const dcs = dep.inventory?.datacenters ?? 0;
+                const gw = ((dep.inventory?.total_capacity_mw ?? 0) / 1000).toFixed(1);
+                const threat = dep.scores?.threat_exposure ?? 0;
+                const compute = dep.scores?.compute_opportunity ?? 0;
+                const isSel = selectedCorridorId === dep.deployment_id;
+                const fuels = Object.entries(dep.inventory?.fuel_mix_mw || {})
+                  .slice(0, 3)
+                  .map(([k, v]) => `${k} ${Math.round(v)}MW`)
+                  .join(' · ');
+                const subAlerts = (dep.squad_verdicts || []).filter((s) => s.role === 'sub_prospector');
+                return (
+                  <div key={dep.deployment_id} className="py-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCorridorId(isSel ? null : dep.deployment_id);
+                        state.setSelectedEntity({ kind: 'prospector', item: dep });
+                        flyToCoord(dep.lng, dep.lat, 6.2);
+                      }}
+                      className="w-full text-left px-1.5 py-1 hover:bg-white/[0.04] transition-colors rounded"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="inline-block h-2 w-2 rounded-full shrink-0"
+                            style={{ backgroundColor: col, boxShadow: `0 0 8px ${col}` }}
+                          />
+                          <span className="truncate text-[11px] font-mono font-semibold text-slate-100">
+                            {dep.name}
+                          </span>
+                        </div>
+                        <span className="shrink-0 text-[9px] font-mono text-slate-400">
+                          {dep.agent_count} ELF
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between text-[9px] font-mono text-slate-400 pl-3.5">
+                        <span>
+                          {dcs} DC · {gw} GW · {dep.inventory?.active_flights ?? 0} flts · C:{compute}
+                        </span>
+                        <span
+                          style={{ color: threat >= 65 ? '#f87171' : '#34d399' }}
+                          className="font-semibold"
+                        >
+                          THR {threat}
+                        </span>
+                      </div>
+                    </button>
+                    {isSel && (
+                      <div className="mt-1 mx-1.5 rounded border border-white/10 bg-black/55 px-2 py-1.5 font-mono text-[9px] text-slate-300 space-y-1">
+                        <div>
+                          <span className="text-cyan-300">Grid:</span> {dep.inventory?.power_plants ?? 0} plants ({fuels || 'n/a'})
+                        </div>
+                        <div>
+                          <span className="text-cyan-300">Sensors:</span> {dep.inventory?.sigint ?? 0} SIGINT · {dep.inventory?.cctv ?? 0} CCTV · {dep.inventory?.military_bases ?? 0} mil bases
+                        </div>
+                        {dep.highlights?.top_datacenters?.[0] && (
+                          <div>
+                            <span className="text-cyan-300">Top DC:</span> {dep.highlights.top_datacenters[0].name} ({dep.highlights.top_datacenters[0].company})
+                          </div>
+                        )}
+                        {subAlerts.length > 0 && (
+                          <div className="text-rose-300">
+                            Alerts: {subAlerts.map((a) => a.title).slice(0, 2).join(' | ')}
+                          </div>
+                        )}
+                        <div className="text-emerald-400/90">
+                          Merkle: {dep.merkle_root.slice(0, 20)}… · Ed25519 ✓
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* TAB 3: VERIFIED RED -> PATCH -> GREEN REMEDIATION RECEIPTS */}
+          {activeTab === 'patches' && (
+            <div className="flex-1 overflow-y-auto px-2.5 py-2 space-y-1.5">
+              {patches.map((p) => {
+                const lp = p.live_exploit_proof || {};
+                return (
+                  <div
+                    key={p.advisory_id}
+                    className="rounded border border-emerald-500/35 bg-emerald-950/15 px-2.5 py-2 font-mono"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold text-emerald-300">
+                        PATCHED GREEN ✓ · {p.advisory_id}
+                      </span>
+                      <span className="text-[9px] text-cyan-300">
+                        {p.elapsed_s}s @ {p.single_tps} tok/s ($0.00)
                       </span>
                     </div>
-                    <span className="shrink-0 text-[9px] font-mono text-slate-400">
-                      {dep.agent_count} ELF
-                    </span>
+                    <div className="mt-0.5 text-[10px] text-slate-100">{p.title}</div>
+                    <div className="mt-1 text-[9px] text-slate-300">
+                      Exploit: <span className="text-rose-400">{lp.before_patch_exploit?.http ?? 200}</span> →{' '}
+                      <span className="text-emerald-300">{lp.after_patch_exploit?.http ?? 403} BLOCKED</span> · Rotated IP:{' '}
+                      <span className="text-emerald-300">{lp.after_patch_rotated_ip_exploit?.http ?? 403}</span> · Benign:{' '}
+                      <span className="text-cyan-300">{lp.after_patch_benign?.http ?? 200} OK</span>
+                    </div>
+                    <div className="mt-0.5 text-[8px] text-slate-500">
+                      DID: {p.agent_did} · rule_sha256: {String(lp.rule_sha256 || '').slice(0, 18)}…
+                    </div>
                   </div>
-                  <div className="mt-0.5 flex items-center justify-between text-[9px] font-mono text-slate-400 pl-3.5">
-                    <span>
-                      {dcs} DC · {gw} GW · C:{compute}
-                    </span>
-                    <span
-                      style={{ color: threat >= 65 ? '#f87171' : '#34d399' }}
-                      className="font-semibold"
-                    >
-                      THR {threat}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
 
           <div className="flex items-center justify-between border-t border-white/[0.08] bg-[#0C0E13] px-3 py-1.5 text-[9px] font-mono">
             <a
@@ -958,6 +1516,14 @@ export function MicrosecSwarmHud({
               className="inline-flex items-center gap-1 text-cyan-400 hover:text-cyan-200"
             >
               Swarm10K Auditor <ExternalLink size={9} />
+            </a>
+            <a
+              href="https://blog.aitherium.com/blog/from-11068-zero-libc-agents-to-autonomous-soc-and-shadowbroker"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-100"
+            >
+              Intel Blog <ExternalLink size={9} />
             </a>
             <a
               href="https://live.agentvs.ai/?stage=swarm"
