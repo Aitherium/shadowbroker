@@ -743,6 +743,15 @@ export const RADIAL_LAYER_CATALOG: Record<keyof ActiveLayers, RadialLayerEntry> 
     source: 'AitherOS · Owner Auth',
     keywords: ['private', 'family', 'hearth', 'workspaces', 'owner', 'worlds', 'aither'],
   },
+  aither_netindex: {
+    key: 'aither_netindex',
+    domain: 'civic_local',
+    shortLabel: 'INDEX',
+    label: 'AitherNet Index Places',
+    description: 'Geo-located curated worlds, gates, rooms, and spaces from index.aitherium.com',
+    source: 'index.aitherium.com',
+    keywords: ['index', 'netindex', 'aither', 'gates', 'directory', 'a30', 'catalog'],
+  },
 };
 
 export const RADIAL_LAYERS: readonly RadialLayerEntry[] = Object.values(RADIAL_LAYER_CATALOG);

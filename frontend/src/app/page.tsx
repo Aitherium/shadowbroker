@@ -16,6 +16,7 @@ import AitherWorldsDrawer, {
   type AitherWorldMapPickPurpose,
   type AitherWorldPickedCoords,
 } from '@/components/AitherWorldsDrawer';
+import NetIndexDrawer, { NetIndexButton } from '@/components/NetIndexDrawer';
 import ImfDossiersDrawer, { ImfDossiersButton } from '@/components/ImfDossiersDrawer';
 import {
   AITHER_EXPLORE_SESSION_EVENT,
@@ -166,6 +167,7 @@ function DashboardInner() {
   const [tickerOpen, setTickerOpen] = useState(true);
   const [radialOpen, setRadialOpen] = useState(false);
   const [worldsOpen, setWorldsOpen] = useState(false);
+  const [netIndexOpen, setNetIndexOpen] = useState(false);
   const [terrain3D, setTerrain3D] = useState(false);
   const [exploreSession, setExploreSession] = useState<AitherExploreSessionController>(
     getCachedExploreSession,
@@ -417,6 +419,7 @@ function DashboardInner() {
     openShortcuts: () => setShortcutsOpen((p) => !p),
     deselectEntity: () => {
       if (dossiersOpen) { setDossiersOpen(false); return; }
+      if (netIndexOpen) { setNetIndexOpen(false); return; }
       if (shortcutsOpen) { setShortcutsOpen(false); return; }
       if (settingsOpen) { setSettingsOpen(false); return; }
       if (legendOpen) { setLegendOpen(false); return; }
@@ -781,6 +784,11 @@ function DashboardInner() {
                 </span>
               </div>
               <div className="sm:hidden flex items-center gap-1 ml-1">
+                <NetIndexButton
+                  compact
+                  open={netIndexOpen}
+                  onClick={() => setNetIndexOpen((v) => !v)}
+                />
                 <ImfDossiersButton
                   compact
                   open={dossiersOpen}
@@ -789,6 +797,10 @@ function DashboardInner() {
               </div>
               <div className="hidden sm:flex items-center gap-1.5">
                 <UniverseTravel />
+                <NetIndexButton
+                  open={netIndexOpen}
+                  onClick={() => setNetIndexOpen((v) => !v)}
+                />
                 <AitherWorldsButton
                   open={worldsOpen}
                   onClick={() => setWorldsOpen((v) => !v)}
@@ -1525,6 +1537,20 @@ function DashboardInner() {
           open={dossiersOpen}
           onOpenChange={setDossiersOpen}
           onFlyTo={(lat, lng, zoom) => setFlyToLocation({ lat, lng, zoom: zoom ?? 9, ts: Date.now() })}
+        />
+
+        {/* AITHERNET INDEX (index.aitherium.com) + a30.sh CATALOG DRAWER */}
+        <NetIndexDrawer
+          open={netIndexOpen}
+          onOpenChange={setNetIndexOpen}
+          onFlyTo={(lat, lng, zoom) => setFlyToLocation({ lat, lng, zoom: zoom ?? 9, ts: Date.now() })}
+          showLayer={activeLayers.aither_netindex}
+          onToggleLayer={() =>
+            setActiveLayers((prev) => ({
+              ...prev,
+              aither_netindex: !prev.aither_netindex,
+            }))
+          }
         />
 
         {/* BACKEND DISCONNECTED BANNER */}

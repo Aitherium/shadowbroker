@@ -233,6 +233,12 @@ import {
   OWNER_PRIVATE_WORLD_ENTITY_TYPE,
   type OwnerPrivatePin,
 } from '@/lib/aitherWorlds';
+import { useNetIndexPins } from '@/components/map/hooks/useNetIndexPins';
+import NetIndexLayer, {
+  NetIndexPinPopupBody,
+  netIndexInteractiveIds,
+} from '@/components/map/NetIndexLayer';
+import { NETINDEX_ENTITY_TYPE, type NetIndexPin } from '@/lib/netIndex';
 import {
   AITHER_HEARTH_OPEN_PIP_EVENT,
   type HearthSpatialSummary,
@@ -1372,6 +1378,7 @@ const MaplibreViewer = ({
     return controllableDroppables[0]?.handle ?? null;
   }, [agentDropHandle, exploreSession, controllableDroppables]);
   const ownerPrivateWorlds = useOwnerPrivateWorlds(!!activeLayers.aither_owner_private_worlds);
+  const netIndexPins = useNetIndexPins(!!activeLayers.aither_netindex);
   const aitherDeepLinkFocusedRef = useRef(false);
   const [followedTwinHandle, setFollowedTwinHandle] = useState<string | null>(null);
   const [pipTwinHandle, setPipTwinHandle] = useState<string | null>(null);
@@ -1422,6 +1429,25 @@ const MaplibreViewer = ({
         id: pin.id,
         type: OWNER_PRIVATE_WORLD_ENTITY_TYPE,
         name: pin.name,
+        extra: pin as unknown as Record<string, unknown>,
+      });
+    },
+    [mapZoom, onEntityClick],
+  );
+
+  const handleSelectNetIndexPin = useCallback(
+    (pin: NetIndexPin) => {
+      const map = mapRef.current?.getMap();
+      const curZoom = map?.getZoom() ?? mapZoom;
+      mapRef.current?.flyTo({
+        center: [pin.lng, pin.lat],
+        zoom: Math.max(curZoom, 9),
+        duration: 750,
+      });
+      onEntityClick?.({
+        id: pin.id,
+        type: NETINDEX_ENTITY_TYPE,
+        name: pin.title,
         extra: pin as unknown as Record<string, unknown>,
       });
     },
@@ -2203,6 +2229,7 @@ const MaplibreViewer = ({
   ...twinTownInteractiveIds(twinTown, twinTownShow),
   ...aitherGeoPinsInteractiveIds(aitherGeoPins, !!activeLayers.aither_twins_spaces),
   ...ownerPrivateWorldsInteractiveIds(ownerPrivateWorlds, !!activeLayers.aither_owner_private_worlds),
+  ...netIndexInteractiveIds(netIndexPins, !!activeLayers.aither_netindex),
   ].filter(Boolean) as string[];
 
   useEffect(() => {
@@ -4693,6 +4720,16 @@ const MaplibreViewer = ({
           onSelectPin={handleSelectOwnerPrivatePin}
         />
 
+        {/* AitherNet Index (index.aitherium.com) curated geo-located places */}
+        <NetIndexLayer
+          state={netIndexPins}
+          visible={!!activeLayers.aither_netindex}
+          selectedPinId={
+            selectedEntity?.type === NETINDEX_ENTITY_TYPE ? String(selectedEntity.id) : null
+          }
+          onSelectPin={handleSelectNetIndexPin}
+        />
+
         {/* AitherOS Civic Atlas — ALPR readers (source: AitherOS civic cache) */}
         <Source
           id="civic-alpr-source"
@@ -6509,6 +6546,31 @@ const MaplibreViewer = ({
                   onCommandCancelled={aitherGeoPins.applyLocalCancelCommand}
                   onClose={close}
                 />
+              </Popup>
+            );
+          })()}
+
+        {/* AitherNet Index (index.aitherium.com) pin popup */}
+        {selectedEntity?.type === NETINDEX_ENTITY_TYPE &&
+          (() => {
+            const livePin =
+              netIndexPins.pins.find((p) => p.id === selectedEntity.id) ??
+              ((selectedEntity.extra || null) as NetIndexPin | null);
+            if (!livePin || !Number.isFinite(livePin.lat) || !Number.isFinite(livePin.lng)) {
+              return null;
+            }
+            const close = () => onEntityClick?.(null);
+            return (
+              <Popup
+                longitude={livePin.lng}
+                latitude={livePin.lat}
+                closeButton={false}
+                closeOnClick={false}
+                onClose={close}
+                className="threat-popup"
+                maxWidth="320px"
+              >
+                <NetIndexPinPopupBody pin={livePin} onClose={close} />
               </Popup>
             );
           })()}

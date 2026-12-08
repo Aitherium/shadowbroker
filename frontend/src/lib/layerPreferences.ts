@@ -126,6 +126,7 @@ export function getDefaultActiveLayers(): ActiveLayers {
     twin_town_news: false,
     aither_twins_spaces: true,
     aither_owner_private_worlds: true,
+    aither_netindex: true,
   };
 }
 

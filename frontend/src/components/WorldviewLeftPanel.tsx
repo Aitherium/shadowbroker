@@ -146,6 +146,7 @@ const FRESHNESS_MAP: Record<string, string> = {
   twin_town_news: '',
   aither_twins_spaces: '',
   aither_owner_private_worlds: '',
+  aither_netindex: '',
 };
 
 // POTUS fleet ICAO hex codes for client-side filtering
@@ -1462,6 +1463,13 @@ const WorldviewLeftPanel = React.memo(function WorldviewLeftPanel({
           source: 'Owner-only · Fail-closed Auth',
           count: null,
           icon: Shield,
+        },
+        {
+          id: 'aither_netindex',
+          name: 'AitherNet Index Places',
+          source: 'index.aitherium.com · Curated Graph',
+          count: null,
+          icon: Globe,
         },
         {
           id: 'civic_alpr',

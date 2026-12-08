@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useDeferredValue, useState, useMemo, useRef, useEffect } from 'react';
-import { Search, Crosshair, Plane, Shield, Star, Ship, X, Database, MapPin } from 'lucide-react';
+import { Search, Crosshair, Plane, Shield, Star, Ship, X, Database, MapPin, Compass, Terminal } from 'lucide-react';
 import { motion, AnimatePresence } from '@/lib/motion';
 import { trackedOperators } from '../lib/trackedData';
 import { useDataKeys } from '@/hooks/useDataStore';
@@ -19,6 +19,11 @@ import {
   searchPlaces,
   type PlaceResult,
 } from '@/lib/placeSearch';
+import {
+  emitOpenNetIndexDrawer,
+  searchNetIndexCatalog,
+  searchNetIndexRecords,
+} from '@/lib/netIndex';
 
 interface FindLocateBarProps {
   onLocate: (lat: number, lng: number, entityId: string, entityType: string) => void;
@@ -106,6 +111,7 @@ const FindLocateBar = React.memo(function FindLocateBar({ onLocate, onFilter, on
   const deferredQuery = useDeferredValue(query.trim().toLowerCase());
   const [isOpen, setIsOpen] = useState(false);
   const [places, setPlaces] = useState<SearchResult[]>([]);
+  const [netIndexResults, setNetIndexResults] = useState<SearchResult[]>([]);
   const [placeStatus, setPlaceStatus] = useState<PlaceStatus>('idle');
   const coordResult = useMemo(() => coordinateSearchResult(query), [query]);
   const [visibleLayers, setVisibleLayers] = useState<ActiveLayers>(loadActiveLayers);
@@ -155,6 +161,68 @@ const FindLocateBar = React.memo(function FindLocateBar({ onLocate, onFilter, on
           setPlaceStatus('error');
         });
     }, PLACE_SEARCH_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, coordResult]);
+
+  // AitherNet Index (`index.aitherium.com`) records + `.aither` keywords + `a30.sh` catalog
+  useEffect(() => {
+    const q = query.trim();
+    if (coordResult || q.length < 2) {
+      setNetIndexResults([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      Promise.allSettled([
+        searchNetIndexRecords({ q, limit: 4 }, controller.signal),
+        searchNetIndexCatalog({ q, limit: 3 }, controller.signal),
+      ]).then(([recRes, catRes]) => {
+        if (controller.signal.aborted) return;
+        const rows: SearchResult[] = [];
+        if (recRes.status === 'fulfilled') {
+          for (const rec of recRes.value.records || []) {
+            const loc = rec.location;
+            const hasCoords =
+              loc &&
+              typeof loc.lat === 'number' &&
+              typeof loc.lng === 'number' &&
+              Number.isFinite(loc.lat) &&
+              Number.isFinite(loc.lng);
+            const kw = rec.names && rec.names.length > 0 ? rec.names[0] : rec.id;
+            rows.push({
+              id: `netindex-${rec.id}`,
+              label: rec.title,
+              sublabel: `${kw} · ${rec.kind} · ${rec.trust || 'listed'}${hasCoords && loc?.label ? ` · ${loc.label}` : ''}`,
+              category: 'NETINDEX',
+              categoryColor: 'text-sky-400',
+              lat: hasCoords && loc ? loc.lat : Number.NaN,
+              lng: hasCoords && loc ? loc.lng : Number.NaN,
+              entityType: 'netindex_record',
+              extra: kw,
+            });
+          }
+        }
+        if (catRes.status === 'fulfilled') {
+          for (const entry of catRes.value.entries || []) {
+            rows.push({
+              id: `a30sh-${entry.id}`,
+              label: entry.title,
+              sublabel: entry.sh_oneliner || `curl -fsSL a30.sh/${entry.slug} | sh`,
+              category: 'A30.SH',
+              categoryColor: 'text-emerald-400',
+              lat: Number.NaN,
+              lng: Number.NaN,
+              entityType: 'netindex_catalog',
+              extra: entry.slug,
+            });
+          }
+        }
+        setNetIndexResults(rows);
+      });
+    }, 180);
     return () => {
       clearTimeout(timer);
       controller.abort();
@@ -418,12 +486,21 @@ const FindLocateBar = React.memo(function FindLocateBar({ onLocate, onFilter, on
 
   // Typed coordinates first, then places, then live assets.
   const shown = useMemo(
-    () => [...(coordResult ? [coordResult] : []), ...places, ...filtered],
-    [coordResult, places, filtered],
+    () => [...(coordResult ? [coordResult] : []), ...netIndexResults, ...places, ...filtered],
+    [coordResult, netIndexResults, places, filtered],
   );
 
   const handleSelect = (result: SearchResult) => {
-    if (result.entityType === 'coordinates' || result.entityType === 'place') {
+    if (result.entityType === 'netindex_record') {
+      if (isFiniteCoordinate(result.lat) && isFiniteCoordinate(result.lng)) {
+        if (onLocatePlace) onLocatePlace(result.lat, result.lng, CIVIC_FOCUS_ZOOM);
+        else onLocate(result.lat, result.lng, result.id, result.entityType);
+      } else {
+        emitOpenNetIndexDrawer({ query: result.extra || result.label, tab: 'records' });
+      }
+    } else if (result.entityType === 'netindex_catalog') {
+      emitOpenNetIndexDrawer({ query: result.extra || result.label, tab: 'catalog' });
+    } else if (result.entityType === 'coordinates' || result.entityType === 'place') {
       if (onLocatePlace) onLocatePlace(result.lat, result.lng, CIVIC_FOCUS_ZOOM);
       else onLocate(result.lat, result.lng, result.id, result.entityType);
     } else if (result.entityType === 'database_operator') {
@@ -449,6 +526,8 @@ const FindLocateBar = React.memo(function FindLocateBar({ onLocate, onFilter, on
     DATABASE: <Database size={10} className="text-purple-400" />,
     COORDS: <Crosshair size={10} className="text-amber-300" />,
     PLACE: <MapPin size={10} className="text-amber-300" />,
+    NETINDEX: <Compass size={10} className="text-sky-400" />,
+    'A30.SH': <Terminal size={10} className="text-emerald-400" />,
   };
 
   return (

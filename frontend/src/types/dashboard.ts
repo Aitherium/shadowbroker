@@ -1401,6 +1401,8 @@ export interface ActiveLayers {
   aither_twins_spaces: boolean;
   // Authenticated owner-only Private Workspaces, Family Spaces & Hearth twins (fail-closed 401 -> 0 pins)
   aither_owner_private_worlds: boolean;
+  // AitherNet Index (index.aitherium.com) curated geo-located places (worlds, gates, nodes, spaces)
+  aither_netindex: boolean;
 }
 
 export interface SelectedEntity {
