@@ -844,7 +844,7 @@ export function MicrosecSwarmMapLayers({
                 ev.stopPropagation();
                 setSelectedEntity({ kind: 'prospector', item: dep });
               }}
-              className="group flex flex-col items-center cursor-pointer focus:outline-none"
+              className="group relative hover:z-50 flex flex-col items-center cursor-pointer focus:outline-none"
               title={`Click to inspect ${dep.name} Prospector-Class Zero-Libc Squad`}
             >
               <div
@@ -1175,9 +1175,9 @@ export function MicrosecSwarmHud({
   };
 
   return (
-    <div className="pointer-events-auto fixed top-[66px] left-1/2 -translate-x-1/2 z-[90] flex flex-col items-center gap-1.5 max-w-[490px] select-none">
-      {/* Compact always-accessible Obsidian command pill in open top-center header space */}
-      <div className="flex items-center gap-1 rounded border border-cyan-400/50 bg-[#07080B]/92 px-2 py-1 shadow-[0_0_24px_rgba(34,211,238,0.22)] backdrop-blur-md">
+    <div className="pointer-events-auto fixed top-[106px] left-12 z-[200] flex flex-col items-start gap-1.5 max-w-[calc(100vw-64px)] select-none">
+      {/* Compact always-accessible Obsidian command pill anchored top-left below FLIR bar — zero overlap on narrow or wide screens */}
+      <div className="flex items-center gap-1 rounded border border-cyan-400/50 bg-[#07080B]/94 px-2 py-1 shadow-[0_0_24px_rgba(34,211,238,0.22)] backdrop-blur-md">
         <button
           type="button"
           onClick={() => setEnabled((v) => !v)}
@@ -1239,15 +1239,15 @@ export function MicrosecSwarmHud({
       )}
 
       {expanded && (
-        <div className="w-[468px] max-w-[94vw] max-h-[68vh] flex flex-col rounded border border-white/15 bg-[#07080B]/96 shadow-[0_18px_52px_rgba(0,0,0,0.88)] backdrop-blur-md overflow-hidden">
+        <div className="w-[min(420px,calc(100vw-64px))] max-h-[62vh] flex flex-col rounded border border-white/15 bg-[#07080B]/97 shadow-[0_20px_60px_rgba(0,0,0,0.92)] backdrop-blur-md overflow-hidden">
           <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0C0E13] px-3 py-2">
-            <div className="flex items-center gap-2">
-              <Globe size={13} className="text-cyan-400" />
-              <span className="text-[11px] font-mono font-bold tracking-wider text-slate-100">
-                PROSPECTOR ZERO-LIBC SWARM · LIVE INTEL
+            <div className="flex items-center gap-2 min-w-0">
+              <Globe size={13} className="text-cyan-400 shrink-0" />
+              <span className="truncate text-[11px] font-mono font-bold tracking-wider text-slate-100">
+                PROSPECTOR ZERO-LIBC SWARM
               </span>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 shrink-0">
               <span className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-950/40 px-1.5 py-0.5 text-[9px] font-mono text-emerald-300">
                 <ShieldCheck size={10} />
                 ED25519
@@ -1263,7 +1263,15 @@ export function MicrosecSwarmHud({
                 title="Click anywhere on the globe to deploy a Prospector squad"
               >
                 <Crosshair size={10} />
-                {dropArmed ? 'CLICK MAP' : 'DROP SCOUT'}
+                {dropArmed ? 'CLICK MAP' : 'DROP'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setExpanded(false)}
+                className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-mono text-slate-300 hover:bg-white/10 hover:text-white"
+                title="Close swarm intel panel"
+              >
+                ×
               </button>
             </div>
           </div>
@@ -1330,7 +1338,7 @@ export function MicrosecSwarmHud({
 
           {/* TAB 1: LIVE AGENT INTEL FEED + SYNTHESIZED BRIEFING */}
           {activeTab === 'feed' && (
-            <div className="flex-1 overflow-y-auto px-2.5 py-2 space-y-1.5">
+            <div className="flex-1 overflow-y-auto styled-scrollbar px-2.5 py-2 space-y-1.5">
               <div className="rounded border border-amber-500/35 bg-amber-950/20 px-2.5 py-1.5 font-mono text-[10px] text-amber-100 leading-snug">
                 <div className="font-bold text-amber-300 tracking-wide">
                   SYNTHESIZED BRIEF · {(elfBytes / 1024).toFixed(1)} KB 0-LIBC · MERKLE {feedMerkle.slice(0, 12)}…
@@ -1395,7 +1403,7 @@ export function MicrosecSwarmHud({
 
           {/* TAB 2: 12-CORRIDOR GLOBAL PROSPECTOR MATRIX WITH EXPANDABLE ZONE DOSSIER */}
           {activeTab === 'corridors' && (
-            <div className="flex-1 overflow-y-auto divide-y divide-white/[0.05] px-2 py-1">
+            <div className="flex-1 overflow-y-auto styled-scrollbar divide-y divide-white/[0.05] px-2 py-1">
               {sortedProspectors.map((dep) => {
                 const col = dep.color || classificationColor(dep.classification);
                 const dcs = dep.inventory?.datacenters ?? 0;
@@ -1476,7 +1484,7 @@ export function MicrosecSwarmHud({
 
           {/* TAB 3: VERIFIED RED -> PATCH -> GREEN REMEDIATION RECEIPTS */}
           {activeTab === 'patches' && (
-            <div className="flex-1 overflow-y-auto px-2.5 py-2 space-y-1.5">
+            <div className="flex-1 overflow-y-auto styled-scrollbar px-2.5 py-2 space-y-1.5">
               {patches.map((p) => {
                 const lp = p.live_exploit_proof || {};
                 return (
