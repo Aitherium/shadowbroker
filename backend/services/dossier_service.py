@@ -463,6 +463,317 @@ def _sync_globe_pins(idx: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Autonomous Geocoding, Local-LLM Swarm Analyst & Chatterbox-Turbo Voice Tape
+# ---------------------------------------------------------------------------
+
+_KNOWN_REGIONS: dict[tuple[str, str], tuple[str, float, float]] = {
+    ("IT", "LC"): ("Lecco, Lombardy, Italy", 45.8566, 9.3977),
+    ("IT", "MI"): ("Milan, Lombardy, Italy", 45.4642, 9.1900),
+    ("IT", "RM"): ("Rome, Lazio, Italy", 41.9028, 12.4964),
+    ("IT", "TO"): ("Turin, Piedmont, Italy", 45.0703, 7.6869),
+    ("IT", "FI"): ("Florence, Tuscany, Italy", 43.7696, 11.2558),
+    ("IT", "CO"): ("Como, Lombardy, Italy", 45.8081, 9.0852),
+    ("US", "CA"): ("California, United States", 37.7749, -122.4194),
+    ("US", "NY"): ("New York, United States", 40.7128, -74.0060),
+    ("US", "TX"): ("Texas, United States", 30.2672, -97.7431),
+    ("US", "DE"): ("Delaware, United States", 39.7391, -75.5398),
+    ("US", "WA"): ("Washington, United States", 47.6062, -122.3321),
+    ("GB", ""): ("London, United Kingdom", 51.5072, -0.1276),
+    ("CH", ""): ("Zurich, Switzerland", 47.3769, 8.5417),
+    ("FR", ""): ("Paris, France", 48.8566, 2.3522),
+    ("DE", ""): ("Berlin, Germany", 52.5200, 13.4050),
+}
+
+
+def _auto_geocode_targets(target_dict: dict[str, Any], receipts: dict[str, Any]) -> list[dict[str, Any]]:
+    """Derive target coordinates from RDAP registrant region/country and target.location."""
+    pins: list[dict[str, Any]] = []
+    seen_labels: set[str] = set()
+
+    def _add(label: str, lat: float, lng: float, note: str, color: str) -> None:
+        if label.lower() in seen_labels:
+            return
+        seen_labels.add(label.lower())
+        pins.append({"label": label, "lat": lat, "lng": lng, "note": note, "color": color})
+
+    rd = receipts.get("rdap") or {}
+    reg = rd.get("registrant") or {}
+    cc = str(reg.get("country") or "").strip().upper()
+    region = str(reg.get("region") or "").strip().upper().split(",")[0].strip()
+    if cc:
+        hit = _KNOWN_REGIONS.get((cc, region)) or _KNOWN_REGIONS.get((cc, ""))
+        if hit:
+            _add(f"RDAP Registrant ({hit[0]})", hit[1], hit[2], f"RDAP kind={reg.get('kind', 'unknown')} cc={cc} region={region}", "#ef4444")
+
+    loc = str(target_dict.get("location") or "").strip()
+    if loc and not pins:
+        try:
+            with httpx.Client(timeout=4.0) as client:
+                r = client.get(
+                    "https://nominatim.openstreetmap.org/search",
+                    params={"q": loc, "format": "json", "limit": 1},
+                    headers={"User-Agent": "ShadowBroker-IMF-GeoCoder/1.0"},
+                )
+                if r.status_code == 200 and r.json():
+                    top = r.json()[0]
+                    _add(loc[:60], float(top["lat"]), float(top["lon"]), "Geocoded target location", "#f59e0b")
+        except Exception:
+            pass
+    return pins
+
+
+def _pick_local_model(micro_url: str) -> str:
+    """Pick the best currently-available local model on MicroScheduler (preferring aitherzeal-35b)."""
+    preferred = ("aitherzeal-35b-dgx", "aitherzeal-35b", "bonsai2.5-27b", "bonsai2-27b", "bonsai2.5")
+    try:
+        with httpx.Client(timeout=3.0, verify=False) as client:
+            r = client.get(f"{micro_url}/v1/models")
+            if r.status_code == 200:
+                models = r.json().get("data") or []
+                avail = {
+                    m.get("id"): m.get("aither") or {}
+                    for m in models
+                    if (m.get("aither") or {}).get("available") and (m.get("aither") or {}).get("backend_healthy")
+                }
+                for cand in preferred:
+                    if cand in avail:
+                        return cand
+                if avail:
+                    return next(iter(avail.keys()))
+    except Exception:
+        pass
+    return os.environ.get("SHADOWBROKER_DOSSIER_LLM_MODEL", "bonsai2.5-27b")
+
+
+def _synthesize_analyst_package(
+    *,
+    codename: str,
+    title: str,
+    target_dict: dict[str, Any],
+    mission_context: str,
+    receipts: dict[str, Any],
+    existing_findings: list[dict[str, Any]],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Run local MicroScheduler ($0 local silicon) to autonomously synthesize executive summary,
+    verdict, confidence, redacted findings, scorecard, hard gates, comms, and IMF voice script.
+    Always falls back cleanly to deterministic synthesis if MicroScheduler is saturated/offline.
+    """
+    t0 = time.perf_counter()
+    micro_url = os.environ.get("AITHER_MICROSCHEDULER_URL", "https://aitheros-microscheduler:8150").strip().rstrip("/")
+    model = _pick_local_model(micro_url)
+
+    compact_evidence = {
+        "codename": codename,
+        "title": title,
+        "target": target_dict,
+        "mission_context": mission_context,
+        "findings_so_far": [
+            {"source": f.get("source"), "title": f.get("title"), "summary": f.get("summary")}
+            for f in existing_findings[:10]
+        ],
+        "dns": ((receipts.get("dns") or {}).get("records") or {}),
+        "ptr": (receipts.get("dns") or {}).get("ptr", ""),
+        "rdap": {
+            "events": (receipts.get("rdap") or {}).get("events"),
+            "registrant": (receipts.get("rdap") or {}).get("registrant"),
+            "nameservers": (receipts.get("rdap") or {}).get("nameservers"),
+        },
+        "http": (receipts.get("http") or {}),
+        "github": (receipts.get("github") or {}),
+    }
+
+    prompt = (
+        "You are ShadowBroker's senior counter-intelligence analyst producing a Mission Impossible (IMF) tactical dossier.\n"
+        "Use ONLY the verbatim evidence below — never invent facts, company names, or financials that are not in the evidence. "
+        "Separate VERIFIED LIVE FACTS from INFERRED and UNKNOWNS.\n"
+        "Return STRICT JSON ONLY (no markdown fences) with these exact keys:\n"
+        "{\n"
+        '  "verdict": "GO | CONDITIONAL — VET FIRST | HOLD | HIGH RISK",\n'
+        '  "confidence": 75,\n'
+        '  "mission_directive": "1-2 punchy imperative sentences",\n'
+        '  "executive_summary": "2 concise realist paragraphs",\n'
+        '  "voice_script": "60-95 word spoken Mission Impossible briefing starting with Good evening, Director. Transmitting live from ShadowBroker Intelligence. Spell Aitherium as Eigh-therium if mentioned. End with As always, this briefing will self-destruct on your command. Good luck.",\n'
+        '  "competitors": [{"name": "...", "category": "...", "assessment": "..."}],\n'
+        '  "scorecard": [{"topic": "...", "question": "...", "green_flag": "...", "red_flag": "..."}],\n'
+        '  "hard_gates": ["..."],\n'
+        '  "comms": [{"label": "...", "channel": "...", "body": "..."}],\n'
+        '  "epistemic": {"VERIFIED LIVE FACTS": ["..."], "INFERRED": ["..."], "UNKNOWNS TO VERIFY": ["..."]}\n'
+        "}\n\n"
+        f"EVIDENCE:\n{json.dumps(compact_evidence, ensure_ascii=False)[:6500]}"
+    )
+
+    try:
+        with httpx.Client(timeout=32.0, verify=False) as client:
+            r = client.post(
+                f"{micro_url}/v1/chat/completions",
+                headers={
+                    "X-Priority": "critical",
+                    "X-Caller-Priority": "0",
+                },
+                json={
+                    "model": model,
+                    "priority": "interactive",
+                    "temperature": 0.2,
+                    "max_tokens": 1600,
+                    "chat_template_kwargs": {"enable_thinking": False},
+                    "messages": [
+                        {"role": "system", "content": "Output valid JSON only. Zero markdown fences. Be sharp, skeptical, and strictly grounded in the provided live OSINT receipts."},
+                        {"role": "user", "content": prompt},
+                    ],
+                },
+            )
+            if r.status_code == 200:
+                content = (((r.json().get("choices") or [{}])[0]).get("message") or {}).get("content") or ""
+                # Strip accidental code fences or leading text
+                m = re.search(r"\{.*\}", content, flags=re.S)
+                if m:
+                    parsed = json.loads(m.group(0))
+                    if isinstance(parsed, dict) and parsed.get("executive_summary"):
+                        dur_ms = int((time.perf_counter() - t0) * 1000)
+                        return parsed, {
+                            "agent_id": "SYNTHESIS-ANALYST",
+                            "role": f"Autonomous Local LLM Analyst ({model}, $0)",
+                            "status": "OK",
+                            "duration_ms": dur_ms,
+                            "artifact_count": len(parsed.get("scorecard") or []) + len(parsed.get("comms") or []),
+                        }
+    except Exception as exc:
+        logger.warning("Autonomous LLM synthesis fell back to deterministic builder: %s", exc)
+
+    # Deterministic fallback so zero-JSON calls ALWAYS produce a full, high-signal IMF dossier
+    subj = target_dict.get("name") or target_dict.get("organization") or target_dict.get("domain") or codename
+    dom = target_dict.get("domain") or "unspecified domain"
+    rd_ev = (receipts.get("rdap") or {}).get("events") or {}
+    rd_reg = (receipts.get("rdap") or {}).get("registrant") or {}
+    http_info = (receipts.get("http") or {}).get("http") or {}
+    https_info = (receipts.get("http") or {}).get("https") or {}
+    gh_user = (receipts.get("github") or {}).get("user") or {}
+
+    verified_lines: list[str] = []
+    if rd_ev.get("registration"):
+        verified_lines.append(f"{dom} registered {rd_ev.get('registration')} (kind={rd_reg.get('kind', 'unknown')}, cc={rd_reg.get('country', 'unknown')})")
+    if "status_code" in http_info or "error" in https_info:
+        verified_lines.append(f"HTTP={http_info.get('status_code', http_info.get('error'))}, parked={http_info.get('looks_parked')}, HTTPS={https_info.get('status_code', https_info.get('error'))}")
+    if gh_user.get("login"):
+        verified_lines.append(f"GitHub @{gh_user.get('login')}: {gh_user.get('public_repos')} public repos, updated {gh_user.get('updated_at')}")
+    if not verified_lines:
+        verified_lines.append(f"Live OSINT sweep completed for {subj} ({dom}).")
+
+    summary_text = (
+        f"ShadowBroker executed an autonomous live OSINT sweep on {subj} ({dom}). "
+        + " ".join(verified_lines)
+        + (f"\n\nMission context: {mission_context}" if mission_context else "")
+    )
+    voice_text = (
+        f"Good evening, Director. Transmitting live from ShadowBroker Intelligence. "
+        f"Your target is {subj}, operating under {dom.replace('.', ' dot ')}. "
+        f"Live signals intelligence has been compiled, verified, and sealed with ShadowBroker's Ed25519 key. "
+        f"Review the declassified evidence vault and vetting scorecard before committing resources. "
+        f"As always, this briefing will self-destruct on your command. Good luck."
+    )
+    fallback = {
+        "verdict": "CONDITIONAL — VET BEFORE COMMITTING",
+        "confidence": 78,
+        "mission_directive": f"Verify {subj}'s legal entity, technical footprint, and real decision-maker authority on Call #1 before sharing private architecture or quoting delivery.",
+        "executive_summary": summary_text,
+        "voice_script": voice_text,
+        "competitors": [
+            {"name": "Incumbent / Status Quo", "category": "Baseline", "assessment": "Verify what stack the target currently runs and what contract renewal or pain drives change."},
+        ],
+        "scorecard": [
+            {"topic": "Entity & Authority", "question": f"Who is the legal entity behind {subj}, and who signs off on technical and budget decisions?", "green_flag": "Named corporate entity + direct executive sponsor.", "red_flag": "Unverifiable intermediary or vague 'contacts'."},
+            {"topic": "Technical Reality", "question": "What have your engineers deployed or benchmarked so far, and what is the exact integration perimeter?", "green_flag": "Concrete stack inventory and engineering lead.", "red_flag": "Hand-waving or zero hands-on technical ownership."},
+            {"topic": "Commercial Alignment", "question": "Is there a budgeted discovery/pilot scope and target launch window?", "green_flag": "Funded discovery phase + concrete deadline.", "red_flag": "Expects free custom buildout for vague future intros."},
+        ],
+        "hard_gates": [
+            "Move commercial discussion to verified corporate email and confirm legal entity details before NDA.",
+            "Put the actual technical decision-maker on Call #2 before scoping engineering work.",
+        ],
+        "comms": [
+            {
+                "label": f"Intro Call & Email Move — {subj}",
+                "channel": "Outreach",
+                "body": f"Hi {subj} — would love to do a brief 20-minute intro call this week to understand your setup, goals, and see where there is a fit. What is the best business email for a calendar invite?",
+            }
+        ],
+        "epistemic": {
+            "VERIFIED LIVE FACTS": verified_lines,
+            "INFERRED": ["Further qualification required via live discovery call."],
+            "UNKNOWNS TO VERIFY": ["Legal entity registration, decision-maker roster, budget, and timeline."],
+        },
+    }
+    dur_ms = int((time.perf_counter() - t0) * 1000)
+    return fallback, {
+        "agent_id": "SYNTHESIS-ANALYST",
+        "role": "Deterministic Fallback Analyst",
+        "status": "OK",
+        "duration_ms": dur_ms,
+        "artifact_count": len(fallback["scorecard"]),
+    }
+
+
+def _synthesize_voice_in_backend(script_text: str, voice: str = "chatterbox:aither") -> tuple[bytes, str, dict[str, Any]]:
+    """Synthesize spoken IMF briefing directly via AitherVoice on aither-network (sentence-chunked)."""
+    t0 = time.perf_counter()
+    cleaned = script_text.strip()
+    if not cleaned:
+        return b"", "mp3", {"agent_id": "IMF-VOICE-TAPE", "role": f"Spoken Briefing Tape ({voice})", "status": "SKIPPED", "duration_ms": 0, "artifact_count": 0}
+    voice_url = os.environ.get("AITHER_VOICE_URL", "https://aitheros-perceptionmedia:8084/voice/synthesize").strip()
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cleaned) if s.strip()]
+    chunks: list[str] = []
+    cur = ""
+    for sent in sentences:
+        if cur and len(cur) + 1 + len(sent) > 210:
+            chunks.append(cur)
+            cur = sent
+        else:
+            cur = f"{cur} {sent}".strip() if cur else sent
+    if cur:
+        chunks.append(cur)
+
+    parts: list[bytes] = []
+    try:
+        with httpx.Client(timeout=75.0, verify=False) as client:
+            for chunk in chunks:
+                ok_chunk = False
+                for _attempt in range(2):
+                    r = client.post(
+                        voice_url,
+                        json={
+                            "text": chunk,
+                            "voice": voice or "chatterbox:aither",
+                            "format": "mp3",
+                            "return_base64": True,
+                            "speed": 1.0,
+                            "max_rerolls": 2,
+                        },
+                    )
+                    if r.status_code == 200:
+                        d = r.json()
+                        if d.get("success") and d.get("audio_base64"):
+                            parts.append(base64.b64decode(str(d["audio_base64"])))
+                            ok_chunk = True
+                            break
+                if not ok_chunk:
+                    dur_ms = int((time.perf_counter() - t0) * 1000)
+                    return b"", "mp3", {"agent_id": "IMF-VOICE-TAPE", "role": f"Spoken Briefing Tape ({voice})", "status": "PARTIAL", "duration_ms": dur_ms, "artifact_count": len(parts)}
+    except Exception as exc:
+        logger.warning("Backend voice synthesis skipped: %s", exc)
+        dur_ms = int((time.perf_counter() - t0) * 1000)
+        return b"", "mp3", {"agent_id": "IMF-VOICE-TAPE", "role": f"Spoken Briefing Tape ({voice})", "status": "SKIPPED", "duration_ms": dur_ms, "artifact_count": 0}
+
+    merged = b"".join(parts)
+    dur_ms = int((time.perf_counter() - t0) * 1000)
+    return merged, "mp3", {
+        "agent_id": "IMF-VOICE-TAPE",
+        "role": f"Spoken Briefing Tape ({voice}, {len(parts)} chunks)",
+        "status": "OK",
+        "duration_ms": dur_ms,
+        "artifact_count": 1,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Dossier Compilation, Cryptographic Sealing, Package Zipping & Dead Drops
 # ---------------------------------------------------------------------------
 
@@ -473,10 +784,11 @@ def compile_and_seal_dossier(
     subtitle: str = "Tactical Counter-Intelligence & Qualification Package",
     classification: str = "EYES ONLY // SHADOWBROKER IMF",
     recipients: list[str] | None = None,
-    verdict: str = "CONDITIONAL",
-    confidence: int = 80,
+    verdict: str = "",
+    confidence: int = 0,
     mission_directive: str = "",
     executive_summary: str = "",
+    mission_context: str = "",
     target: dict[str, Any] | None = None,
     geo_targets: list[dict[str, Any]] | None = None,
     findings: list[dict[str, Any]] | None = None,
@@ -491,6 +803,8 @@ def compile_and_seal_dossier(
     voice_model: str = "chatterbox:aither",
     audio_base64: str = "",
     audio_format: str = "mp3",
+    synthesize_voice: bool = True,
+    auto_synthesize_analysis: bool = True,
     run_live_collectors: bool = True,
     sync_globe: bool = True,
     public_base_url: str = "https://shadowbroker.aitherium.com",
@@ -610,26 +924,84 @@ def compile_and_seal_dossier(
                     "raw_evidence": gh,
                 })
 
-    # Add synthesis + voice swarm trace markers
-    if audio_base64:
-        swarm_list.append({
-            "agent_id": "IMF-VOICE-TAPE",
-            "role": f"Spoken Briefing Tape ({voice_model})",
-            "status": "OK",
-            "duration_ms": 0,
-            "artifact_count": 1,
-        })
+    # Auto-geocode RDAP / location when geo_targets not explicitly supplied
+    resolved_geos = list(geo_targets or [])
+    if not resolved_geos and (target_dict or receipts_dict):
+        resolved_geos = _auto_geocode_targets(target_dict, receipts_dict)
 
-    # Decode optional voice tape
+    # Autonomous Swarm Analyst stage when caller passed minimal inputs (zero-JSON mode!)
+    resolved_verdict = str(verdict or "").strip()
+    resolved_confidence = int(confidence or 0)
+    resolved_directive = str(mission_directive or "").strip()
+    resolved_summary = str(executive_summary or "").strip()
+    resolved_competitors = list(competitors or [])
+    resolved_scorecard = list(scorecard or [])
+    resolved_gates = list(hard_gates or [])
+    resolved_comms = list(comms or [])
+    resolved_epistemic = dict(epistemic or {})
+    resolved_voice_script = str(voice_script or "").strip()
+
+    needs_synthesis = auto_synthesize_analysis and (
+        not resolved_summary or not resolved_scorecard or not resolved_voice_script
+    )
+    if needs_synthesis:
+        synth, synth_trace = _synthesize_analyst_package(
+            codename=safe_code,
+            title=title,
+            target_dict=target_dict,
+            mission_context=mission_context,
+            receipts=receipts_dict,
+            existing_findings=findings_list,
+        )
+        swarm_list.append(synth_trace)
+        if not resolved_verdict:
+            resolved_verdict = str(synth.get("verdict") or "CONDITIONAL")
+        if resolved_confidence <= 0:
+            resolved_confidence = int(synth.get("confidence") or 78)
+        if not resolved_directive:
+            resolved_directive = str(synth.get("mission_directive") or "")
+        if not resolved_summary:
+            resolved_summary = str(synth.get("executive_summary") or "")
+        if not resolved_competitors:
+            resolved_competitors = list(synth.get("competitors") or [])
+        if not resolved_scorecard:
+            resolved_scorecard = list(synth.get("scorecard") or [])
+        if not resolved_gates:
+            resolved_gates = list(synth.get("hard_gates") or [])
+        if not resolved_comms:
+            resolved_comms = list(synth.get("comms") or [])
+        if not resolved_epistemic:
+            resolved_epistemic = dict(synth.get("epistemic") or {})
+        if not resolved_voice_script:
+            resolved_voice_script = str(synth.get("voice_script") or "")
+
+    resolved_verdict = (resolved_verdict or "CONDITIONAL").upper()
+    resolved_confidence = max(0, min(100, resolved_confidence if resolved_confidence > 0 else 80))
+
+    # Decode caller-supplied voice tape OR synthesize automatically via AitherVoice (sequential AFTER LLM!)
     audio_bytes: bytes = b""
-    audio_mime = "audio/mpeg" if audio_format.lower() == "mp3" else f"audio/{audio_format.lower()}"
+    audio_fmt_clean = audio_format.lower()
     if audio_base64:
         try:
             raw_b64 = audio_base64.split(",", 1)[1] if "," in audio_base64 else audio_base64
             audio_bytes = base64.b64decode(raw_b64)
+            swarm_list.append({
+                "agent_id": "IMF-VOICE-TAPE",
+                "role": f"Spoken Briefing Tape ({voice_model})",
+                "status": "OK",
+                "duration_ms": 0,
+                "artifact_count": 1,
+            })
         except Exception as exc:
             logger.warning("Ignoring malformed audio_base64: %s", exc)
             audio_bytes = b""
+    elif synthesize_voice and resolved_voice_script:
+        audio_bytes, audio_fmt_clean, voice_trace = _synthesize_voice_in_backend(
+            resolved_voice_script, voice=voice_model
+        )
+        swarm_list.append(voice_trace)
+
+    audio_mime = "audio/mpeg" if audio_fmt_clean == "mp3" else f"audio/{audio_fmt_clean}"
 
     dossier_dir = _data_root() / dossier_id
     dossier_dir.mkdir(parents=True, exist_ok=True)
@@ -642,24 +1014,24 @@ def compile_and_seal_dossier(
         "classification": classification,
         "created_at": created_at,
         "recipients": list(recipients or ["Operators"]),
-        "verdict": str(verdict or "CONDITIONAL").upper(),
-        "confidence": max(0, min(100, int(confidence))),
-        "mission_directive": mission_directive or executive_summary[:260],
-        "executive_summary": executive_summary,
+        "verdict": resolved_verdict,
+        "confidence": resolved_confidence,
+        "mission_directive": resolved_directive or resolved_summary[:260],
+        "executive_summary": resolved_summary,
         "target": target_dict,
-        "geo_targets": list(geo_targets or []),
+        "geo_targets": resolved_geos,
         "findings": findings_list,
-        "competitors": list(competitors or []),
-        "scorecard": list(scorecard or []),
-        "hard_gates": list(hard_gates or []),
-        "comms": list(comms or []),
-        "epistemic": dict(epistemic or {}),
+        "competitors": resolved_competitors,
+        "scorecard": resolved_scorecard,
+        "hard_gates": resolved_gates,
+        "comms": resolved_comms,
+        "epistemic": resolved_epistemic,
         "swarm_trace": swarm_list,
         "raw_receipts": receipts_dict,
-        "voice_script": voice_script or mission_directive,
+        "voice_script": resolved_voice_script or resolved_directive,
         "voice_model": voice_model,
         "has_audio": bool(audio_bytes),
-        "audio_format": audio_format.lower() if audio_bytes else "",
+        "audio_format": audio_fmt_clean if audio_bytes else "",
         "audio_bytes_len": len(audio_bytes),
         "wall_ms": int((time.perf_counter() - t_start) * 1000),
     }
@@ -673,7 +1045,7 @@ def compile_and_seal_dossier(
         ("BRIEFING.md", md_bytes),
     ]
     if audio_bytes:
-        tape_name = f"briefing_tape.{audio_format.lower()}"
+        tape_name = f"briefing_tape.{audio_fmt_clean}"
         file_entries.append((tape_name, audio_bytes))
 
     manifest_list = [
@@ -739,7 +1111,7 @@ def compile_and_seal_dossier(
     _atomic_write_bytes(dossier_dir / "VERIFY.txt", verify_txt)
     _atomic_write_bytes(dossier_dir / "briefing_offline.html", offline_html)
     if audio_bytes:
-        _atomic_write_bytes(dossier_dir / f"briefing_tape.{audio_format.lower()}", audio_bytes)
+        _atomic_write_bytes(dossier_dir / f"briefing_tape.{audio_fmt_clean}", audio_bytes)
 
     # Assemble downloadable IMF .zip package
     zip_name = f"{safe_code}-IMF-PACKAGE.zip"
@@ -752,7 +1124,7 @@ def compile_and_seal_dossier(
         zf.writestr("awseal.json", awseal_bytes)
         zf.writestr("VERIFY.txt", verify_txt)
         if audio_bytes:
-            zf.writestr(f"briefing_tape.{audio_format.lower()}", audio_bytes)
+            zf.writestr(f"briefing_tape.{audio_fmt_clean}", audio_bytes)
     zip_bytes = zip_buf.getvalue()
     _atomic_write_bytes(dossier_dir / zip_name, zip_bytes)
 

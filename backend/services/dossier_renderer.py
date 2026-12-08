@@ -1548,3 +1548,302 @@ def render_imf_briefing_html(
 </body>
 </html>
 """
+
+
+def render_imf_console_html() -> str:
+    """Render the Aitherium Obsidian ShadowBroker IMF Mission Launcher & Custody Console.
+
+    Served at GET /api/dossiers/console. Contains ZERO sensitive dossier data in the static shell;
+    all list/launch/mint/shred actions authenticate via operator key in Authorization: Bearer header.
+    """
+    return """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>SHADOWBROKER // IMF DOSSIER COMMAND CONSOLE</title>
+<style>
+  :root {
+    --bg: #07080b; --elev: #0c0e13; --card: #10131a; --line: #1e2430; --line2: #2d3748;
+    --fg: #e8edf7; --dim: #9aa4b8; --muted: #647087;
+    --red: #ef4444; --amber: #f59e0b; --green: #10b981; --cyan: #38bdf8;
+    --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--sans); min-height: 100vh; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: #232a38; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 20px 20px 64px; }
+  .hdr {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    border-bottom: 1px solid var(--line); padding-bottom: 14px; margin-bottom: 20px;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; font-family: var(--mono); }
+  .mark { width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid var(--red); color: var(--red); font-weight: 700; background: rgba(239,68,68,0.12); }
+  .grid { display: grid; grid-template-columns: 1.05fr 1.15fr; gap: 18px; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .panel { background: var(--elev); border: 1px solid var(--line); padding: 20px; }
+  .phdr {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    font-family: var(--mono); font-size: 11px; letter-spacing: 0.14em; color: var(--muted);
+    text-transform: uppercase; border-bottom: 1px solid var(--line); padding-bottom: 10px; margin-bottom: 14px;
+  }
+  label.fld { display: block; margin-bottom: 12px; }
+  label.fld span { display: block; font-family: var(--mono); font-size: 10px; letter-spacing: 0.12em; color: var(--dim); text-transform: uppercase; margin-bottom: 5px; }
+  input, textarea, select {
+    width: 100%; background: #07080b; border: 1px solid var(--line2); color: #fff;
+    padding: 9px 11px; font-family: var(--mono); font-size: 12.5px; outline: none;
+  }
+  input:focus, textarea:focus, select:focus { border-color: var(--cyan); }
+  textarea { min-height: 76px; resize: vertical; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  @media (max-width: 600px) { .row2 { grid-template-columns: 1fr; } }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    padding: 9px 14px; border: 1px solid var(--line2); background: var(--card); color: var(--fg);
+    font-family: var(--mono); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;
+    cursor: pointer; text-decoration: none;
+  }
+  .btn:hover { background: #161b26; border-color: #4b5a75; }
+  .btn.primary { border-color: var(--red); background: rgba(239,68,68,0.18); color: #fff; width: 100%; padding: 13px; font-weight: 700; }
+  .btn.primary:hover { background: rgba(239,68,68,0.3); }
+  .btn.cyan { border-color: rgba(56,189,248,0.5); color: var(--cyan); }
+  .btn.green { border-color: rgba(16,185,129,0.5); color: var(--green); }
+  .btn.red { border-color: rgba(239,68,68,0.5); color: var(--red); }
+  .btn:disabled { opacity: 0.45; cursor: wait; }
+  .status-box {
+    margin-top: 14px; padding: 12px; background: #07080b; border: 1px solid var(--line);
+    font-family: var(--mono); font-size: 12px; color: var(--dim); white-space: pre-wrap; word-break: break-all;
+    display: none;
+  }
+  .status-box.show { display: block; }
+  .dos-card {
+    background: var(--card); border: 1px solid var(--line); padding: 14px; margin-bottom: 12px;
+  }
+  .pill {
+    display: inline-block; padding: 2px 8px; border: 1px solid var(--line2);
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase;
+  }
+  .pill.green { border-color: rgba(16,185,129,0.5); color: var(--green); }
+  .pill.amber { border-color: rgba(245,158,11,0.5); color: var(--amber); }
+  .pill.red { border-color: rgba(239,68,68,0.5); color: var(--red); }
+  .pill.cyan { border-color: rgba(56,189,248,0.5); color: var(--cyan); }
+  .key-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .key-bar input { width: 240px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hdr">
+    <div class="brand">
+      <div class="mark">SB</div>
+      <div>
+        <div style="color:#fff;font-weight:700;letter-spacing:0.12em;">SHADOWBROKER // IMF COMMAND CONSOLE</div>
+        <div style="color:var(--muted);font-size:11px;">AUTONOMOUS OSINT SWARM · LOCAL $0 LLM ANALYST · CHATTERBOX VOICE · ED25519 SEAL</div>
+      </div>
+    </div>
+    <div class="key-bar">
+      <input id="op-key" type="password" placeholder="Operator ADMIN_KEY" autocomplete="off" />
+      <button id="btn-unlock" class="btn cyan" type="button">Unlock</button>
+      <a class="btn" href="/" target="_blank" rel="noopener">Globe</a>
+    </div>
+  </header>
+
+  <div class="grid">
+    <section class="panel">
+      <div class="phdr"><span>LAUNCH NEW IMF SWARM MISSION</span><span>ZERO-JSON AUTONOMOUS</span></div>
+      <form id="mission-form">
+        <div class="row2">
+          <label class="fld"><span>Target Name *</span><input id="f-name" required placeholder="e.g. Jane Doe / Acme Corp" /></label>
+          <label class="fld"><span>Operation Codename</span><input id="f-code" placeholder="Auto (e.g. OP-ACME-RECON)" /></label>
+        </div>
+        <div class="row2">
+          <label class="fld"><span>Target Domain</span><input id="f-domain" placeholder="e.g. acme.io" /></label>
+          <label class="fld"><span>GitHub Handle (Optional)</span><input id="f-gh" placeholder="e.g. janedoe" /></label>
+        </div>
+        <div class="row2">
+          <label class="fld"><span>Claimed Location (Optional)</span><input id="f-loc" placeholder="e.g. Milan, Italy" /></label>
+          <label class="fld"><span>Recipients (CSV)</span><input id="f-recip" value="Director David" /></label>
+        </div>
+        <label class="fld"><span>Mission Context (1-2 sentences — why we're vetting this target)</span>
+          <textarea id="f-ctx" placeholder="e.g. Evaluating inbound partner claiming enterprise SaaS migration client; verify legitimacy, technical bench, and competition."></textarea>
+        </label>
+        <div class="row2">
+          <label class="fld"><span>Dead-Drop Burn Policy</span>
+            <select id="f-burn">
+              <option value="standard">Standard Drop (25 views · 7d TTL · Manual Burn)</option>
+              <option value="imf_burn">Mission Impossible (1 view · 45s Auto-Burn)</option>
+              <option value="partner">Partner Share (50 views · 7d TTL)</option>
+            </select>
+          </label>
+          <label class="fld"><span>Spoken IMF Voice Tape (chatterbox:aither)</span>
+            <select id="f-voice">
+              <option value="true" selected>Enabled — Synthesize Aither Voice Tape</option>
+              <option value="false">Fast Mode — Text &amp; Evidence Only (~5s)</option>
+            </select>
+          </label>
+        </div>
+        <button id="btn-launch" class="btn primary" type="submit">LAUNCH IMF SWARM MISSION</button>
+      </form>
+      <div id="launch-out" class="status-box"></div>
+    </section>
+
+    <section class="panel">
+      <div class="phdr"><span>ACTIVE SEALED DOSSIERS &amp; DEAD DROPS</span><button id="btn-refresh" class="btn" type="button" style="padding:4px 9px;">Refresh</button></div>
+      <div id="list-box" style="color:var(--muted);font-family:var(--mono);font-size:12px;">Enter Operator ADMIN_KEY above and click Unlock to load sealed dossiers.</div>
+    </section>
+  </div>
+</div>
+
+<script>
+(() => {
+  const keyInput = document.getElementById('op-key');
+  const listBox = document.getElementById('list-box');
+  const launchOut = document.getElementById('launch-out');
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  const saved = sessionStorage.getItem('sb_imf_key') || '';
+  if (saved) keyInput.value = saved;
+
+  function authHeaders() {
+    const k = keyInput.value.trim();
+    return k ? { 'Authorization': 'Bearer ' + k, 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json' };
+  }
+
+  async function loadDossiers() {
+    const k = keyInput.value.trim();
+    if (!k) { listBox.textContent = 'Enter Operator ADMIN_KEY above to unlock console.'; return; }
+    sessionStorage.setItem('sb_imf_key', k);
+    listBox.textContent = 'Querying ShadowBroker custody vault...';
+    const r = await fetch('/api/dossiers', { headers: authHeaders() });
+    if (!r.ok) { listBox.textContent = `Auth refused (HTTP ${r.status}). Verify ADMIN_KEY.`; return; }
+    const data = await r.json();
+    const items = (data.dossiers || []).filter((d) => !d.shredded);
+    if (!items.length) { listBox.textContent = 'No active dossiers sealed yet. Launch a mission on the left.'; return; }
+    listBox.innerHTML = items.map((d) => `
+      <div class="dos-card">
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center;">
+          <strong style="font-family:var(--mono);color:#fff;">${esc(d.codename)}</strong>
+          <div>
+            <span class="pill amber">${esc(d.verdict)}</span>
+            <span class="pill cyan">${esc(d.confidence)}%</span>
+            ${d.has_audio ? '<span class="pill green">AUDIO TAPE</span>' : ''}
+          </div>
+        </div>
+        <div style="font-size:13px;color:var(--dim);margin:6px 0 8px;">${esc(d.title)}</div>
+        <div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:10px;">
+          ID: ${esc(d.dossier_id)} · Key: ${esc(d.key_id)} · Drops: ${(d.drops || []).filter(x => x.active).length} active
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn cyan act-mint" data-id="${esc(d.dossier_id)}" data-burn="0" type="button">Mint Share Link</button>
+          <button class="btn red act-mint" data-id="${esc(d.dossier_id)}" data-burn="45" type="button">Mint 1-View Burn Link</button>
+          <button class="btn act-shred" data-id="${esc(d.dossier_id)}" type="button">Shred All</button>
+        </div>
+        <div class="status-box" id="out-${esc(d.dossier_id)}"></div>
+      </div>
+    `).join('');
+  }
+
+  document.getElementById('btn-unlock').addEventListener('click', loadDossiers);
+  document.getElementById('btn-refresh').addEventListener('click', loadDossiers);
+
+  listBox.addEventListener('click', async (e) => {
+    const mintBtn = e.target.closest('.act-mint');
+    if (mintBtn) {
+      const id = mintBtn.dataset.id;
+      const burnSec = Number(mintBtn.dataset.burn || 0);
+      const box = document.getElementById('out-' + id);
+      box.classList.add('show');
+      box.textContent = 'Minting 256-bit dead-drop capability token...';
+      const r = await fetch(`/api/dossiers/${encodeURIComponent(id)}/drop-link`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          recipient: burnSec > 0 ? 'IMF 1-View Burn Drop' : 'Cleared Share Link',
+          max_views: burnSec > 0 ? 1 : 25,
+          ttl_hours: burnSec > 0 ? 24 : 168,
+          auto_burn_seconds: burnSec,
+        }),
+      });
+      const res = await r.json();
+      if (r.ok && res.drop) {
+        box.innerHTML = `BRIEFING: <a style="color:var(--cyan);" target="_blank" rel="noopener" href="${esc(res.drop.briefing_url)}">${esc(res.drop.briefing_url)}</a>\nZIP: <a style="color:var(--green);" href="${esc(res.drop.package_zip_url)}">${esc(res.drop.package_zip_url)}</a>`;
+      } else {
+        box.textContent = JSON.stringify(res, null, 2);
+      }
+      return;
+    }
+    const shredBtn = e.target.closest('.act-shred');
+    if (shredBtn) {
+      const id = shredBtn.dataset.id;
+      if (!confirm(`Permanently shred ${id} and burn ALL dead-drop links?`)) return;
+      await fetch(`/api/dossiers/${encodeURIComponent(id)}`, { method: 'DELETE', headers: authHeaders() });
+      loadDossiers();
+    }
+  });
+
+  document.getElementById('mission-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const k = keyInput.value.trim();
+    if (!k) { alert('Enter your Operator ADMIN_KEY first.'); return; }
+    sessionStorage.setItem('sb_imf_key', k);
+    const btn = document.getElementById('btn-launch');
+    btn.disabled = true;
+    btn.textContent = 'SWARM COLLECTING + SYNTHESIZING + SEALING...';
+    launchOut.classList.add('show');
+    launchOut.textContent = 'Running SIGINT-DNS / RDAP / HTTP / HUMINT-GITHUB / MICROSEC-ELF -> Local LLM Analyst -> Chatterbox-Turbo Voice -> Ed25519 Seal...';
+
+    const name = document.getElementById('f-name').value.trim();
+    const domain = document.getElementById('f-domain').value.trim();
+    const code = document.getElementById('f-code').value.trim() || ('OP-' + name.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 18));
+    const policy = document.getElementById('f-burn').value;
+    const payload = {
+      codename: code,
+      title: `${code} — ${name} Intelligence Dossier`,
+      recipients: document.getElementById('f-recip').value.split(',').map(x => x.trim()).filter(Boolean),
+      mission_context: document.getElementById('f-ctx').value.trim(),
+      target: {
+        name,
+        domain,
+        github: document.getElementById('f-gh').value.trim(),
+        location: document.getElementById('f-loc').value.trim(),
+      },
+      synthesize_voice: document.getElementById('f-voice').value === 'true',
+      auto_synthesize_analysis: true,
+      run_live_collectors: true,
+      sync_globe: true,
+      default_max_views: policy === 'imf_burn' ? 1 : (policy === 'partner' ? 50 : 25),
+      default_ttl_hours: policy === 'imf_burn' ? 24 : 168,
+      default_auto_burn_seconds: policy === 'imf_burn' ? 45 : 0,
+    };
+
+    try {
+      const r = await fetch('/api/dossiers/missions', { method: 'POST', headers: authHeaders(), body: JSON.stringify(payload) });
+      const res = await r.json();
+      if (r.ok && res.drop) {
+        launchOut.innerHTML =
+          `<strong style="color:var(--green);">SEALED (${esc(res.codename)} · Ed25519 ${esc(res.awseal?.key_id)} · Audio=${res.has_audio})</strong>\n` +
+          `LIVE BRIEFING : <a style="color:var(--cyan);" target="_blank" rel="noopener" href="${esc(res.drop.briefing_url)}">${esc(res.drop.briefing_url)}</a>\n` +
+          `IMF .ZIP      : <a style="color:var(--green);" href="${esc(res.drop.package_zip_url)}">${esc(res.drop.package_zip_url)}</a>\n` +
+          `1-PAGE .MD    : <a style="color:var(--fg);" target="_blank" rel="noopener" href="${esc(res.drop.markdown_url)}">${esc(res.drop.markdown_url)}</a>`;
+        loadDossiers();
+      } else {
+        launchOut.textContent = `ERROR HTTP ${r.status}:\n` + JSON.stringify(res, null, 2);
+      }
+    } catch (err) {
+      launchOut.textContent = 'Request failed: ' + String(err);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'LAUNCH IMF SWARM MISSION';
+    }
+  });
+
+  if (saved) loadDossiers();
+})();
+</script>
+</body>
+</html>
+"""
+

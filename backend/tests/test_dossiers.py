@@ -153,3 +153,32 @@ def test_dead_drop_view_quota_burn_and_shred(tmp_path: Path, monkeypatch: pytest
     sh = ds.shred_dossier(res["dossier_id"])
     assert sh["ok"] is True
     assert not (tmp_path / res["dossier_id"]).exists()
+
+
+def test_zero_json_autonomous_synthesis_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Calling compile_and_seal_dossier with ONLY codename/title/target auto-populates
+    summary, verdict, scorecard, comms, hard_gates, geocoded pins, and voice script."""
+    monkeypatch.setenv("SHADOWBROKER_DOSSIERS_DIR", str(tmp_path))
+    monkeypatch.setenv("AITHER_MICROSCHEDULER_URL", "http://127.0.0.1:1")
+    monkeypatch.setattr(ds, "_get_signer", lambda: _DummyEd25519Signer())
+
+    res = ds.compile_and_seal_dossier(
+        codename="OP-ZERO-JSON",
+        title="Autonomous Zero-JSON Test",
+        target={"name": "Acme Lead", "domain": "acme.invalid"},
+        raw_receipts={"rdap": {"registrant": {"kind": "individual", "country": "IT", "region": "LC"}}},
+        synthesize_voice=False,
+        run_live_collectors=False,
+        sync_globe=False,
+    )
+    assert res["ok"] is True
+    detail = ds.get_dossier_detail(res["dossier_id"])
+    assert detail is not None
+    doc = detail["dossier"]
+    assert doc["executive_summary"]
+    assert doc["voice_script"].startswith("Good evening, Director")
+    assert len(doc["scorecard"]) >= 3
+    assert len(doc["comms"]) >= 1
+    assert len(doc["geo_targets"]) == 1
+    assert doc["geo_targets"][0]["lat"] == pytest.approx(45.8566)
+

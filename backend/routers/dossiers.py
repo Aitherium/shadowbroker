@@ -1,14 +1,16 @@
 """dossiers.py — ShadowBroker IMF ("Mission Impossible") Intelligence Dossier & Dead-Drop Router.
 
-Operator-gated endpoints (``require_local_operator``, fail-closed 403):
-  - POST   /api/dossiers/missions               Launch a live multi-agent OSINT swarm dossier mission
+Operator-gated endpoints (``require_dossier_operator``, fail-closed 403; accepts X-Admin-Key,
+Authorization: Bearer <ADMIN_KEY>, or ShadowBroker agent HMAC-SHA256 X-SB-Signature):
+  - POST   /api/dossiers/missions               Launch an autonomous multi-agent OSINT swarm dossier mission
   - GET    /api/dossiers                        List all sealed dossiers & drop custody status
   - GET    /api/dossiers/{dossier_id}           Inspect full operator dossier detail
   - POST   /api/dossiers/{dossier_id}/drop-link Mint a recipient-scoped 256-bit dead-drop link
   - DELETE /api/dossiers/{dossier_id}           Permanently shred dossier, files & all drop tokens
 
-Public-read safe status (``require_public_read_or_local_operator``):
+Public-read safe status & shell console:
   - GET    /api/dossiers/status                 Aggregate counts only (never leaks target names/tokens)
+  - GET    /api/dossiers/console                Aitherium Obsidian IMF Mission Console UI (auth required in JS)
 
 Recipient capability-token dead-drop endpoints (256-bit unguessable token, self-destructable):
   - GET    /api/dossiers/drop/{token}             Interactive Mission Impossible briefing HTML (or 410 Gone)
@@ -22,8 +24,11 @@ Recipient capability-token dead-drop endpoints (256-bit unguessable token, self-
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import logging
 import os
+import time
 from typing import Any
 
 import httpx
@@ -31,10 +36,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
-from auth import require_local_operator, require_public_read_or_local_operator
+from auth import _current_admin_key, require_local_operator, require_public_read_or_local_operator
 from limiter import limiter
 from services.dossier_renderer import (
     render_imf_briefing_html,
+    render_imf_console_html,
     render_incinerated_html,
 )
 from services.dossier_service import (
@@ -99,16 +105,50 @@ def _public_base_url(request: Request) -> str:
     return "https://shadowbroker.aitherium.com"
 
 
+async def require_dossier_operator(request: Request) -> None:
+    """Fail-closed operator auth accepting:
+      1. Authorization: Bearer <ADMIN_KEY> (used by browser console through Next.js proxy)
+      2. ShadowBroker agent HMAC-SHA256 (X-SB-Timestamp, X-SB-Nonce, X-SB-Signature via OPENCLAW_HMAC_SECRET)
+      3. Standard ShadowBroker require_local_operator (X-Admin-Key)
+    """
+    admin_key = (_current_admin_key() or os.environ.get("ADMIN_KEY", "") or "").strip()
+    auth_hdr = (request.headers.get("authorization") or "").strip()
+    if admin_key and auth_hdr.lower().startswith("bearer "):
+        presented = auth_hdr[7:].strip()
+        if presented and hmac.compare_digest(presented.encode("utf-8"), admin_key.encode("utf-8")):
+            return
+
+    hmac_secret = (os.environ.get("OPENCLAW_HMAC_SECRET", "") or os.environ.get("SHADOWBROKER_HMAC_SECRET", "")).strip()
+    sb_ts = (request.headers.get("x-sb-timestamp") or "").strip()
+    sb_nonce = (request.headers.get("x-sb-nonce") or "").strip()
+    sb_sig = (request.headers.get("x-sb-signature") or "").strip()
+    if hmac_secret and sb_ts and sb_nonce and sb_sig:
+        try:
+            ts_int = int(sb_ts)
+            if abs(int(time.time()) - ts_int) <= 300:
+                body_bytes = await request.body()
+                body_sha = hashlib.sha256(body_bytes).hexdigest()
+                canonical = f"{request.method.upper()}|{request.url.path}|{sb_ts}|{sb_nonce}|{body_sha}"
+                expected = hmac.new(hmac_secret.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+                if hmac.compare_digest(sb_sig.lower(), expected.lower()):
+                    return
+        except Exception:
+            pass
+
+    require_local_operator(request)
+
+
 class DossierMissionRequest(BaseModel):
     codename: str = Field(..., min_length=2, max_length=64)
     title: str = Field(..., min_length=2, max_length=180)
     subtitle: str = Field(default="Tactical Counter-Intelligence & Qualification Package", max_length=240)
     classification: str = Field(default="EYES ONLY // SHADOWBROKER IMF", max_length=100)
     recipients: list[str] = Field(default_factory=lambda: ["Operators"], max_length=24)
-    verdict: str = Field(default="CONDITIONAL", max_length=40)
-    confidence: int = Field(default=80, ge=0, le=100)
+    verdict: str = Field(default="", max_length=60)
+    confidence: int = Field(default=0, ge=0, le=100)
     mission_directive: str = Field(default="", max_length=2000)
     executive_summary: str = Field(default="", max_length=12000)
+    mission_context: str = Field(default="", max_length=4000)
     target: dict[str, Any] = Field(default_factory=dict)
     geo_targets: list[dict[str, Any]] = Field(default_factory=list, max_length=24)
     findings: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
@@ -123,6 +163,8 @@ class DossierMissionRequest(BaseModel):
     voice_model: str = Field(default="chatterbox:aither", max_length=64)
     audio_base64: str = Field(default="", max_length=12_000_000)
     audio_format: str = Field(default="mp3", max_length=12)
+    synthesize_voice: bool = Field(default=True)
+    auto_synthesize_analysis: bool = Field(default=True)
     run_live_collectors: bool = Field(default=True)
     sync_globe: bool = Field(default=True)
     default_drop_recipient: str = Field(default="", max_length=120)
@@ -144,7 +186,20 @@ async def dossiers_status(request: Request) -> dict[str, Any]:
     return await asyncio.to_thread(get_public_status)
 
 
-@router.post("/missions", dependencies=[Depends(require_local_operator)])
+@router.get("/console")
+@limiter.limit("60/minute")
+async def dossiers_console(request: Request) -> HTMLResponse:
+    return HTMLResponse(
+        content=render_imf_console_html(),
+        status_code=200,
+        headers={
+            "Cache-Control": "no-store, max-age=0",
+            "Content-Security-Policy": _IMF_HTML_CSP,
+        },
+    )
+
+
+@router.post("/missions", dependencies=[Depends(require_dossier_operator)])
 @limiter.limit("20/minute")
 async def launch_dossier_mission(request: Request, body: DossierMissionRequest) -> dict[str, Any]:
     base_url = _public_base_url(request)
@@ -159,6 +214,7 @@ async def launch_dossier_mission(request: Request, body: DossierMissionRequest) 
         confidence=body.confidence,
         mission_directive=body.mission_directive,
         executive_summary=body.executive_summary,
+        mission_context=body.mission_context,
         target=body.target,
         geo_targets=body.geo_targets,
         findings=body.findings,
@@ -173,6 +229,8 @@ async def launch_dossier_mission(request: Request, body: DossierMissionRequest) 
         voice_model=body.voice_model,
         audio_base64=body.audio_base64,
         audio_format=body.audio_format,
+        synthesize_voice=body.synthesize_voice,
+        auto_synthesize_analysis=body.auto_synthesize_analysis,
         run_live_collectors=body.run_live_collectors,
         sync_globe=body.sync_globe,
         public_base_url=base_url,
@@ -198,13 +256,13 @@ async def launch_dossier_mission(request: Request, body: DossierMissionRequest) 
     return res
 
 
-@router.get("", dependencies=[Depends(require_local_operator)])
+@router.get("", dependencies=[Depends(require_dossier_operator)])
 @limiter.limit("60/minute")
 async def operator_list_dossiers(request: Request) -> dict[str, Any]:
     return await asyncio.to_thread(list_dossiers)
 
 
-@router.get("/{dossier_id}", dependencies=[Depends(require_local_operator)])
+@router.get("/{dossier_id}", dependencies=[Depends(require_dossier_operator)])
 @limiter.limit("60/minute")
 async def operator_get_dossier(request: Request, dossier_id: str) -> dict[str, Any]:
     detail = await asyncio.to_thread(get_dossier_detail, dossier_id)
@@ -213,7 +271,7 @@ async def operator_get_dossier(request: Request, dossier_id: str) -> dict[str, A
     return detail
 
 
-@router.post("/{dossier_id}/drop-link", dependencies=[Depends(require_local_operator)])
+@router.post("/{dossier_id}/drop-link", dependencies=[Depends(require_dossier_operator)])
 @limiter.limit("30/minute")
 async def operator_mint_drop_link(
     request: Request,
@@ -248,7 +306,7 @@ async def operator_mint_drop_link(
     return {"ok": True, "drop": drop}
 
 
-@router.delete("/{dossier_id}", dependencies=[Depends(require_local_operator)])
+@router.delete("/{dossier_id}", dependencies=[Depends(require_dossier_operator)])
 @limiter.limit("20/minute")
 async def operator_shred_dossier(request: Request, dossier_id: str) -> dict[str, Any]:
     res = await asyncio.to_thread(shred_dossier, dossier_id)
