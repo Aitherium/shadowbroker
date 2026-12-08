@@ -671,9 +671,9 @@ export function MicrosecSwarmMapLayers({
           type="line"
           paint={{
             'line-color': ['get', 'color'],
-            'line-width': 4.0,
-            'line-opacity': 0.16,
-            'line-blur': 3,
+            'line-width': 6.5,
+            'line-opacity': 0.24,
+            'line-blur': 3.5,
           }}
         />
         <Layer
@@ -681,8 +681,8 @@ export function MicrosecSwarmMapLayers({
           type="line"
           paint={{
             'line-color': ['get', 'color'],
-            'line-width': 1.25,
-            'line-opacity': 0.55,
+            'line-width': 1.9,
+            'line-opacity': 0.78,
           }}
         />
       </Source>
@@ -809,7 +809,36 @@ export function MicrosecSwarmHud({
   const patchesVerified = status?.receipts?.tier2_verified_patches ?? 0;
 
   return (
-    <div className="pointer-events-auto fixed bottom-16 right-4 z-[35] flex flex-col items-end gap-1.5 max-w-[360px] select-none">
+    <div className="pointer-events-auto fixed top-3.5 left-1/2 -translate-x-1/2 z-[90] flex flex-col items-center gap-1.5 max-w-[380px] select-none">
+      {/* Compact always-accessible Obsidian toggle pill in open top-center header space */}
+      <div className="flex items-center gap-1 rounded border border-cyan-400/50 bg-[#07080B]/92 px-2.5 py-1 shadow-[0_0_24px_rgba(34,211,238,0.22)] backdrop-blur-md">
+        <button
+          type="button"
+          onClick={() => setEnabled((v) => !v)}
+          className={`inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-mono font-bold tracking-wider transition-colors ${
+            enabled
+              ? 'text-cyan-200 bg-cyan-950/70 border border-cyan-400/55'
+              : 'text-slate-400 bg-white/[0.04] border border-white/10'
+          }`}
+          title="Toggle live animated zero-libc micro-agent swarm arcs & radar rings"
+        >
+          <Zap size={11} className={enabled ? 'text-cyan-300' : 'text-slate-500'} />
+          <span>SWARM {enabled ? 'LIVE' : 'OFF'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="inline-flex items-center gap-1.5 px-1.5 py-0.5 text-[10px] font-mono text-slate-100 hover:text-white"
+        >
+          <Activity size={11} className="text-emerald-400" />
+          <span>
+            {totals.zones}Z · {totals.agents} ELF · {totals.gw} GW
+          </span>
+          {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+        </button>
+      </div>
+
       {dropNotice && (
         <div className="flex items-center gap-2 rounded border border-cyan-500/40 bg-[#07080B]/95 px-2.5 py-1.5 text-[10px] font-mono text-cyan-200 shadow-lg backdrop-blur-md">
           <Radar size={12} className="text-cyan-400 shrink-0" />
@@ -825,7 +854,7 @@ export function MicrosecSwarmHud({
       )}
 
       {expanded && (
-        <div className="w-[348px] max-h-[60vh] flex flex-col rounded border border-white/10 bg-[#07080B]/95 shadow-[0_12px_40px_rgba(0,0,0,0.75)] backdrop-blur-md overflow-hidden">
+        <div className="w-[360px] max-h-[62vh] flex flex-col rounded border border-white/15 bg-[#07080B]/96 shadow-[0_18px_48px_rgba(0,0,0,0.85)] backdrop-blur-md overflow-hidden">
           <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0C0E13] px-3 py-2">
             <div className="flex items-center gap-2">
               <Globe size={13} className="text-cyan-400" />
@@ -931,7 +960,7 @@ export function MicrosecSwarmHud({
               Swarm10K Auditor <ExternalLink size={9} />
             </a>
             <a
-              href="https://live.agentvs.ai/"
+              href="https://live.agentvs.ai/?stage=swarm"
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-200"
@@ -941,35 +970,6 @@ export function MicrosecSwarmHud({
           </div>
         </div>
       )}
-
-      {/* Compact always-accessible Obsidian toggle pill */}
-      <div className="flex items-center gap-1 rounded border border-cyan-500/35 bg-[#07080B]/90 px-2 py-1 shadow-[0_0_20px_rgba(34,211,238,0.16)] backdrop-blur-md">
-        <button
-          type="button"
-          onClick={() => setEnabled((v) => !v)}
-          className={`inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-mono font-bold tracking-wider transition-colors ${
-            enabled
-              ? 'text-cyan-300 bg-cyan-950/50 border border-cyan-500/40'
-              : 'text-slate-400 bg-white/[0.04] border border-white/10'
-          }`}
-          title="Toggle live animated zero-libc micro-agent swarm arcs & radar rings"
-        >
-          <Zap size={11} className={enabled ? 'text-cyan-400' : 'text-slate-500'} />
-          <span>SWARM {enabled ? 'LIVE' : 'OFF'}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-1.5 py-0.5 text-[10px] font-mono text-slate-200 hover:text-white"
-        >
-          <Activity size={11} className="text-emerald-400" />
-          <span>
-            {totals.zones}Z · {totals.agents} ELF · {totals.gw} GW
-          </span>
-          {expanded ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
-        </button>
-      </div>
     </div>
   );
 }

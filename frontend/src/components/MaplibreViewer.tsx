@@ -537,7 +537,7 @@ const MaplibreViewer = ({
   const [pinCategory, setPinCategory] = useState<PinCategory>('custom');
   const [pinSaving, setPinSaving] = useState(false);
   const [aiIntelPins, setAiIntelPins] = useState<AIIntelPinData[]>([]);
-  const microsecSwarm = useMicrosecSwarm(Boolean(activeLayers.ai_intel));
+  const microsecSwarm = useMicrosecSwarm(true);
   const [aiIntelRefreshTick, setAiIntelRefreshTick] = useState(0);
   // Currently-open AI Intel pin detail popup (pin id)
   const [openPinDetailId, setOpenPinDetailId] = useState<string | null>(null);
@@ -4677,7 +4677,7 @@ const MaplibreViewer = ({
         {/* Zero-Libc Prospector-Class Global Micro-Agent Swarm Visualizer */}
         <MicrosecSwarmMapLayers
           state={microsecSwarm}
-          visible={microsecSwarm.enabled && !!activeLayers.ai_intel}
+          visible={microsecSwarm.enabled}
           mapRef={mapRef}
         />
 
@@ -7934,7 +7934,7 @@ const MaplibreViewer = ({
         <MeasurementLayers measurePoints={measurePoints} />
       </Map>
       )}
-      {activeLayers.ai_intel && <MicrosecSwarmHud state={microsecSwarm} mapRef={mapRef} />}
+      <MicrosecSwarmHud state={microsecSwarm} mapRef={mapRef} />
     </div>
   );
 };
